@@ -1,0 +1,36 @@
+{
+  "formio": {
+    "display": "form",
+    "components": [
+      {
+        "type": "htmlelement",
+        "key": "recap",
+        "tag": "p",
+        "content": "Le code de retrait est émis. Confirmez quand le distributeur a payé."
+      },
+      {
+        "type": "checkbox",
+        "key": "confirmGabWithdrawal",
+        "label": "Le retrait au distributeur est fait",
+        "input": true,
+        "defaultValue": false,
+        "validate": { "required": true }
+      },
+      {
+        "type": "button",
+        "key": "submit",
+        "label": "Submit",
+        "input": true,
+        "hidden": true
+      }
+    ]
+  },
+  "i18n": {
+    "fr": {
+      "Le retrait au distributeur est fait": "Le retrait au distributeur est fait"
+    },
+    "en": {
+      "Le retrait au distributeur est fait": "The ATM withdrawal is done"
+    }
+  }
+}

@@ -10,6 +10,7 @@ import com.m2i.omnicanal.model.Operation;
 import java.io.Serializable;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.ManyToOne;
 
 /**
@@ -20,7 +21,7 @@ import jakarta.persistence.ManyToOne;
 
 public class Oper extends Operation implements Serializable {
 
-   @ManyToOne
+   @ManyToOne(fetch = FetchType.LAZY)
     private User user;
     @Column(columnDefinition = "TEXT")
     private String externalInfos;

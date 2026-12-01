@@ -19,6 +19,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.core5.util.Timeout;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.nio.charset.StandardCharsets;
@@ -54,8 +60,23 @@ public class PartnerHttpClient {
     }
 
     private static RestClient client(ObjectProvider<RestClient.Builder> builders) {
+        PoolingHttpClientConnectionManager connexions = new PoolingHttpClientConnectionManager();
+        connexions.setMaxTotal(256);
+        connexions.setDefaultMaxPerRoute(256);
+        RequestConfig delais = RequestConfig.custom()
+                .setConnectTimeout(Timeout.ofSeconds(2))
+                .setConnectionRequestTimeout(Timeout.ofSeconds(2))
+                .setResponseTimeout(Timeout.ofSeconds(8))
+                .build();
+        CloseableHttpClient http = HttpClients.custom()
+                .setConnectionManager(connexions)
+                .setDefaultRequestConfig(delais)
+                .disableAutomaticRetries()
+                .build();
+        HttpComponentsClientHttpRequestFactory factory = new HttpComponentsClientHttpRequestFactory(http);
         RestClient.Builder builder = builders == null ? null : builders.getIfAvailable();
-        return builder != null ? builder.build() : RestClient.create();
+        RestClient.Builder base = builder != null ? builder : RestClient.builder();
+        return base.requestFactory(factory).build();
     }
 
     /** Pour les processeurs Camel construits avec {@code new}. */
@@ -71,7 +92,7 @@ public class PartnerHttpClient {
             String httpMethod, String couche, String typeReponse, Map<String, ?> extraHeaders) {
         try {
             Object body = http.method(method(httpMethod))
-                    .uri(url, uriVariables == null ? Map.of() : uriVariables)
+                    .uri(java.net.URI.create(url))
                     .headers(headers -> fill(headers, token, extraHeaders))
                     .retrieve()
                     .body(Object.class);

@@ -65,14 +65,8 @@ public class BilanOperationService {
 
     public void saveB(List<BilanOperation> bilanOperations, Long acteurId, Long typeServiceId, Long canalId, Long clientBeneficiaireId, Long clientEmetteurId,
             Long uoEmetteurId, Long uoAcqId, BigDecimal montant) {
-        if (!bilanOperations.isEmpty()) {
-            log.debug("Mise à jour bilan %%%" + acteurId);
-            BilanOperation bilanOperation = bilanOperations.get(0);
-            BigDecimal montantBilan = bilanOperation.getMontant();
-            Integer nombre = bilanOperation.getNombre();
-            bilanOperation.setMontant(montantBilan.add(montant));
-            bilanOperation.setNombre(nombre + 1);
-            bilanOperationRepository.save(bilanOperation);
+        if (!bilanOperations.isEmpty() && bilanOperations.get(0).getId() != null) {
+            bilanOperationRepository.ajouter(bilanOperations.get(0).getId(), montant);
         } else {
             BilanOperationDTO bilanOperationDTO = new BilanOperationDTO();
             bilanOperationDTO.setActeurId(acteurId);

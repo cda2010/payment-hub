@@ -16,6 +16,11 @@ import java.util.List;
 public interface LigneOperationRepository extends EntityRepository<LigneOper,Long> {
 @Query("select COUNT(op.id)  from LigneOper op where op.operation.id=?1 and ( op.execute=1 or op.execute=0 ) and (op.codereponse!='0' or op.codereponse is null)")
     public Integer findLigneNotOk(Long id);
+
+    @Query("select coalesce(sum(case when (op.execute = 1 or op.execute = 0) and (op.codereponse <> '0' or op.codereponse is null) then 1 else 0 end), 0), "
+            + "coalesce(sum(case when op.execute = 1 and op.codereponse = '0' then 1 else 0 end), 0) "
+            + "from LigneOper op where op.operation.id = ?1")
+    List<Object[]> compter(Long id);
 @Query("select COUNT(op.id)  from LigneOper op where op.operation.id=?1 and op.execute=1 and (op.codereponse='0')")
     public Integer findLigneExecute(Long id);
 @Query("select op from LigneOper op where op.idLgSchema=?1 and op.operation.id=?2")

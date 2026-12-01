@@ -220,3 +220,11 @@ jhipster:
 # ===================================================================
 
 application:
+
+ledger:
+  rust:
+    target: 127.0.0.1:8090
+    client: transaction-api
+    deadline-ms: 8000
+  event:
+    token: ledger-event

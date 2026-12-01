@@ -105,7 +105,22 @@ public class FlowablePaymentRuntime {
     }
 
     @Transactional
-    public void submitForm(PaymentTransaction tx, PaymentFlow flow, Map<String, Object> data) {
+    public boolean parkedForUser(String paymentId) {
+        if (!processSupport.isAlive(paymentId)) {
+            return false;
+        }
+        return processSupport.findActiveTask(paymentId, null) != null;
+    }
+
+    public boolean processRunning(String paymentId) {
+        return processSupport.isAlive(paymentId);
+    }
+
+    /**
+     * @return {@code true} quand le parcours est en pause sur {@code READY_TO_TRANSFER}.
+     *         Dans ce cas aucun nouveau passage Flowable n'est fait : l'appelant enregistre l'ordre et répond.
+     */
+    public boolean submitForm(PaymentTransaction tx, PaymentFlow flow, Map<String, Object> data) {
         Map<String, Object> vars = sanitizeVars(data);
         if (data != null && data.containsKey("phoneNumber")) {
             tx.setPhoneNumber(String.valueOf(data.get("phoneNumber")));
@@ -117,6 +132,13 @@ public class FlowablePaymentRuntime {
             vars.put("amount", tx.getAmount());
         }
         Task active = processSupport.findActiveTask(tx.getPaymentId(), null);
+        if (active == null) {
+            if (processSupport.findActivityExecutionId(
+                    tx.getPaymentId(), PaymentProcessSupport.READY_TO_TRANSFER) != null) {
+                return true;
+            }
+            processSupport.completeActiveTask(tx.getPaymentId(), null, vars);
+        }
         roleSelectionService.applyFormSelections(tx, active, data, vars);
         mergeContext(tx, vars);
 
@@ -134,15 +156,20 @@ public class FlowablePaymentRuntime {
 
         addEvent(tx.getPaymentId(), "FORM_SUBMITTED", "Formulaire soumis (Flowable)");
         assertFormTask(active);
-        processSupport.completeActiveTask(
-                tx.getPaymentId(),
-                active != null ? active.getTaskDefinitionKey() : null,
-                vars);
+        String taskKey = active.getTaskDefinitionKey();
+        processSupport.completeActiveTask(tx.getPaymentId(), taskKey, vars);
+        if (parked(tx.getPaymentId())) {
+            return true;
+        }
         taskStatusSynchronizer.syncAfterTransition(tx);
+        return false;
     }
 
+    /**
+     * @return {@code true} quand l'approbation dépose le parcours sur {@code READY_TO_TRANSFER}.
+     */
     @Transactional
-    public void submitApproval(PaymentTransaction tx, boolean approved, String comment, String approverId) {
+    public boolean submitApproval(PaymentTransaction tx, boolean approved, String comment, String approverId) {
         Task active = processSupport.findActiveTask(tx.getPaymentId(), null);
         if (active == null || !nextActionService.isApprovalTask(active.getFormKey(), active.getTaskDefinitionKey())) {
             throw new BusinessException("INVALID_ACTION", "Aucune tâche d'approbation active");
@@ -161,7 +188,7 @@ public class FlowablePaymentRuntime {
         if (!result.completeFlowableTask()) {
             tx.applyStatus(PaymentStatus.WAITING_APPROVAL);
             transactionRepository.save(tx);
-            return;
+            return false;
         }
 
         Map<String, Object> vars = new HashMap<>();
@@ -174,11 +201,18 @@ public class FlowablePaymentRuntime {
         }
         mergeContext(tx, vars);
         processSupport.completeActiveTask(tx.getPaymentId(), active.getTaskDefinitionKey(), vars);
+        if (parked(tx.getPaymentId())) {
+            return true;
+        }
         taskStatusSynchronizer.syncAfterTransition(tx);
+        return false;
     }
 
+    /**
+     * @return {@code true} quand l'OTP dépose le parcours sur {@code READY_TO_TRANSFER}.
+     */
     @Transactional
-    public void submitOtp(PaymentTransaction tx, PaymentFlow flow, Map<String, Object> data) {
+    public boolean submitOtp(PaymentTransaction tx, PaymentFlow flow, Map<String, Object> data) {
         Object otp = data != null ? data.get("otp") : null;
         if (otp == null || String.valueOf(otp).isBlank()) {
             throw new BusinessException("OTP_INVALID", "OTP requis");
@@ -206,7 +240,15 @@ public class FlowablePaymentRuntime {
             throw new BusinessException("INVALID_ACTION", "Aucune tâche OTP active");
         }
         processSupport.completeActiveTask(tx.getPaymentId(), active.getTaskDefinitionKey(), vars);
+        if (parked(tx.getPaymentId())) {
+            return true;
+        }
         taskStatusSynchronizer.syncAfterTransition(tx);
+        return false;
+    }
+
+    private boolean parked(String paymentId) {
+        return processSupport.findActivityExecutionId(paymentId, PaymentProcessSupport.READY_TO_TRANSFER) != null;
     }
 
     @Transactional

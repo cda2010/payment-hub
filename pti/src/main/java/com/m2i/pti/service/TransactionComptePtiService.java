@@ -31,6 +31,7 @@ import java.util.List;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -59,8 +60,9 @@ public class TransactionComptePtiService {
     private final TransactionTemplate transactionTemplate;
     CompteEventService compteEventService;
     OperationAuditEventService operationAuditEventService;
+    private final LedgerEngineClient ledger;
 
-    public TransactionComptePtiService(OperationAuditEventService operationAuditEventService, CompteEventService compteEventService, TransactionTemplate transactionTemplate, TransactionComptePtiRepository transactionComptePtiRepository, TransactionComptePtiMapper transactionComptePtiMapper, CompteAutreRepository compteAutreRepository, EtiquetteCompteRepository etiquetteCompteRepository, UniteOrganisationRepository uniteOrganisationRepository, CompteRepository compteRepository, CompteService compteService, ClientRepository clientRepository) {
+    public TransactionComptePtiService(OperationAuditEventService operationAuditEventService, CompteEventService compteEventService, TransactionTemplate transactionTemplate, TransactionComptePtiRepository transactionComptePtiRepository, TransactionComptePtiMapper transactionComptePtiMapper, CompteAutreRepository compteAutreRepository, EtiquetteCompteRepository etiquetteCompteRepository, UniteOrganisationRepository uniteOrganisationRepository, CompteRepository compteRepository, CompteService compteService, ClientRepository clientRepository, LedgerEngineClient ledger) {
         this.transactionComptePtiRepository = transactionComptePtiRepository;
         this.transactionComptePtiMapper = transactionComptePtiMapper;
         this.compteAutreRepository = compteAutreRepository;
@@ -72,6 +74,7 @@ public class TransactionComptePtiService {
         this.transactionTemplate = transactionTemplate;
         this.compteEventService = compteEventService;
         this.operationAuditEventService = operationAuditEventService;
+        this.ledger = ledger;
         this.transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.transactionTemplate.setTimeout(30); // 30 seco
     }
@@ -172,20 +175,16 @@ public class TransactionComptePtiService {
         });
     }
 
-    public int ecritureComptex(Compte compteSrc, Compte compteDest, BigDecimal montant, Operation oper) {
-        return (int) transactionTemplate.execute(new TransactionCallback() {
-            public Object doInTransaction(TransactionStatus status) {
-                CompteAutre ca = null;
-                try {
-                    ecritureCompte(compteSrc, compteDest, montant, oper);
-                } catch (Exception e) {
-                    log.info("ERREUR DE LA COMPTABILISATION " + " " + oper.getCodeOperation() + " " + e.getMessage());
-                    throw new CustomSettlementException(e.getMessage());
-                }
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ecritureComptex(Compte compteSrc, Compte compteDest, BigDecimal montant, Operation oper) {
+        String reference = oper == null ? null : oper.getCodeExterne();
+        ledger.transfer(compteSrc, compteDest, montant, reference);
+    }
 
-                return 1;
-            }
-        });
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ecritureComptex(String sourceAccountId, String destinationAccountId, BigDecimal montant, Operation oper) {
+        String reference = oper == null ? null : oper.getCodeExterne();
+        ledger.transfer(sourceAccountId, destinationAccountId, montant, reference);
     }
 
     public void ecritureCompte(Compte compteSrc, Compte compteDest, BigDecimal montant, Operation oper) throws CustomParameterizedException, InterruptedException {

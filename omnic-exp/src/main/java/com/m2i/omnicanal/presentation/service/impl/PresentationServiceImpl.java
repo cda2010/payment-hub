@@ -9,7 +9,11 @@ import com.m2i.omnicanal.model.FournisseurService;
 import com.m2i.omnicanal.model.LigneSchemaEcriture;
 import com.m2i.omnicanal.model.LigneTransaction;
 import com.m2i.omnicanal.model.Operation;
+import com.m2i.omnicanal.model.Parametre;
+import com.m2i.omnicanal.model.ParametreSchema;
 import com.m2i.omnicanal.model.ParametreUtilisateur;
+import com.m2i.omnicanal.model.enumeration.ParamatreType;
+import com.m2i.omnicanal.model.enumeration.PrioriteExec;
 import com.m2i.omnicanal.model.SchemaEcriture;
 import com.m2i.omnicanal.model.Transaction;
 import com.m2i.omnicanal.model.TypeService;
@@ -19,6 +23,7 @@ import com.m2i.omnicanal.model.util.JsonTransaction;
 import com.m2i.omnicanal.outils.restclient.model.ResultMessage;
 import com.m2i.omnicanal.presentation.domain.AgenceFse;
 
+import com.m2i.omnicanal.presentation.domain.ExternalInfos;
 import com.m2i.omnicanal.presentation.domain.FournisseurFSE;
 import com.m2i.omnicanal.presentation.domain.LigneOper;
 import com.m2i.omnicanal.presentation.domain.Oper;
@@ -45,20 +50,27 @@ import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
+import com.m2i.omnicanal.presentation.service.util.Util;
 import jakarta.inject.Inject;
 import com.m2i.omnicanal.presentation.service.HazelcastConfigCacheService;
 import java.util.ArrayList;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
-import org.apache.commons.collections4.map.PassiveExpiringMap;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import org.json.simple.JSONObject;
 
-import org.json.simple.parser.ParseException;
+import javax.xml.bind.JAXBException;
 
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  *
@@ -83,27 +95,134 @@ public class PresentationServiceImpl implements PresentationService {
     LigneOperationService lgOperationService;
     @Inject
     LigneSchemaEcritureService ligneSchemaEcritureService;
+    @Inject
+    JdbcTemplate jdbc;
+    private TransactionTemplate lectures;
+    private final ExecutorService journal = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(2048),
+            tache -> {
+                Thread fil = new Thread(tache, "trace-operation");
+                fil.setDaemon(true);
+                return fil;
+            },
+            new ThreadPoolExecutor.DiscardPolicy());
+    private final ConcurrentHashMap<String, TraceMemoire> traces = new ConcurrentHashMap<>();
     private final org.slf4j.Logger log = LoggerFactory.getLogger(PresentationServiceImpl.class);
     @Inject
     HazelcastConfigCacheService hazelcastConfigCacheService;
-    PassiveExpiringMap<String, Integer> schemaMap = new PassiveExpiringMap<>(18000000);
-    PassiveExpiringMap<String, List<SchemaEcriture>> schemalistShEcritureMap = new PassiveExpiringMap<>(18000000);
     private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Lecture<List<SchemaEcriture>>> schemas = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Lecture<FournisseurFSE>> fournisseurs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Lecture<AgenceFse>> agences = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Plan> plans = new ConcurrentHashMap<>();
+    private static final long LECTURE_MS = 60_000L;
 
-    ///CacheObject<String> redisMescasage = new CacheObject(sha256hex, key);
+    @Inject
+    void reglageLectures(PlatformTransactionManager manager) {
+        TransactionTemplate modele = new TransactionTemplate(manager);
+        modele.setReadOnly(true);
+        this.lectures = modele;
+    }
+
     private List<SchemaEcriture> getlistShEcriture(TypeService typeService) {
-        String keyMap = typeService.getCodeTypeService();
-        List<SchemaEcriture> listShEcriture;
-        if (schemalistShEcritureMap.containsKey(keyMap) && schemalistShEcritureMap.get(keyMap) != null) {
-
-            listShEcriture = schemalistShEcritureMap.get(keyMap);
-
-        } else {
-            listShEcriture = schemaEcritureService.findByService(typeService);
-            schemalistShEcritureMap.put(keyMap, listShEcriture);
-
+        String cle = typeService.getCodeTypeService();
+        long maintenant = System.currentTimeMillis();
+        Lecture<List<SchemaEcriture>> connue = schemas.get(cle);
+        if (connue != null && connue.echeance > maintenant) {
+            return connue.valeur;
         }
-        return listShEcriture;
+        List<SchemaEcriture> charges = lectures.execute(status -> chargerSchemas(typeService));
+        schemas.put(cle, new Lecture<>(charges, maintenant + LECTURE_MS));
+        return charges;
+    }
+
+    private List<SchemaEcriture> chargerSchemas(TypeService typeService) {
+        List<SchemaEcriture> charges = schemaEcritureService.findByService(typeService);
+        if (charges != null) {
+            for (SchemaEcriture schema : charges) {
+                if (schema instanceof SchemaEcrit ecrit) {
+                    ecrit.getPatternCode();
+                }
+                if (schema.getConstitues() == null) {
+                    continue;
+                }
+                for (LigneSchemaEcriture ligne : schema.getConstitues()) {
+                    ligne.getId();
+                    ligne.getOrdre();
+                    ligne.getPriorite();
+                    ligne.isCanDuplicate();
+                    ligne.getApiUtil();
+                    ligne.getTypeMethode();
+                    ligne.getAgenceImput();
+                    if (ligne.getSchemaEcriture() != null && ligne.getSchemaEcriture().getTypeService() != null) {
+                        ligne.getSchemaEcriture().getTypeService().getCodeTypeService();
+                    }
+                    if (ligne.getInscrits() == null) {
+                        continue;
+                    }
+                    for (ParametreSchema parametre : ligne.getInscrits()) {
+                        parametre.getCodeParametre();
+                        parametre.getValeur();
+                        parametre.getCodeParametreFonction();
+                    }
+                }
+            }
+        }
+        return charges;
+    }
+
+    private FournisseurFSE fseDe(String code) {
+        if (code == null) {
+            return null;
+        }
+        long maintenant = System.currentTimeMillis();
+        Lecture<FournisseurFSE> connue = fournisseurs.get(code);
+        if (connue != null && connue.echeance > maintenant) {
+            return connue.valeur;
+        }
+        FournisseurFSE charge = lectures.execute(status -> {
+            FournisseurFSE ligne = fournisseurServiceService.findUoByCodeFse(code);
+            if (ligne != null) {
+                ligne.getId();
+                ligne.getCodeFse();
+                ligne.getStatut();
+                if (ligne.getPays() != null) {
+                    ligne.getPays().getId();
+                }
+            }
+            return ligne;
+        });
+        if (charge != null) {
+            fournisseurs.put(code, new Lecture<>(charge, maintenant + LECTURE_MS));
+        }
+        return charge;
+    }
+
+    private AgenceFse agenceDe(String codeAgence, FournisseurFSE fse) {
+        if (codeAgence == null || fse == null || fse.getId() == null) {
+            return null;
+        }
+        String cle = codeAgence + "|" + fse.getId();
+        long maintenant = System.currentTimeMillis();
+        Lecture<AgenceFse> connue = agences.get(cle);
+        if (connue != null && connue.echeance > maintenant) {
+            return connue.valeur;
+        }
+        AgenceFse charge = lectures.execute(status -> {
+            AgenceFse ligne = rechercheAgence(codeAgence, fse);
+            if (ligne != null) {
+                ligne.getId();
+                ligne.getCodeAgence();
+            }
+            return ligne;
+        });
+        if (charge != null) {
+            agences.put(cle, new Lecture<>(charge, maintenant + LECTURE_MS));
+        }
+        return charge;
+    }
+
+    private record Lecture<T>(T valeur, long echeance) {
     }
 
     private Map<String, String> indexParams(List<ParametreUtilisateur> params) {
@@ -115,28 +234,35 @@ public class PresentationServiceImpl implements PresentationService {
     }
 
     @Override
-    @Transactional // une transaction claire pour tout l’enchaînement
     public Transaction findTransaction(String codeUo, TypeService typeService, List<ParametreUtilisateur> listparamUser, String reference, String canal) {
-        log.info("RECHERCHE DE LA LIGNE DE TRANSACTION");
+        log.debug("RECHERCHE DE LA LIGNE DE TRANSACTION");
         Transaction trans = new Transaction();
 
         try {
             if (typeService != null) {
+                Map<String, String> pidx = indexParams(listparamUser);
+                String codeOperationEx = (reference != null) ? reference : pidx.get("REFERENCE");
+                String clePlan = clePlan(typeService, pidx, codeUo);
+                Plan plan = plans.get(clePlan);
+                if (plan != null && plan.echeance > System.currentTimeMillis()) {
+                    Transaction rapide = instancier(plan, pidx, codeOperationEx, canal, typeService);
+                    if (rapide != null) {
+                        return rapide;
+                    }
+                }
                 List<SchemaEcriture> listShEcriture = getlistShEcriture(typeService); //schemaEcritureService.findByService(typeService);
                 Set<LigneSchemaEcriture> listLigneShEcriture = new LinkedHashSet<>();
                 boolean bool = false;
                 FournisseurFSE fseSource = new FournisseurFSE();
                 FournisseurFSE fseDest = new FournisseurFSE();
-                Map<String, String> pidx = indexParams(listparamUser);
-                fseSource = fournisseurServiceService.findUoByCodeFse(pidx.get("CODEFSESOURCE"));
-                fseDest = fournisseurServiceService.findUoByCodeFse(pidx.get("CODEFSEDEST"));
+                fseSource = fseDe(pidx.get("CODEFSESOURCE"));
+                fseDest = fseDe(pidx.get("CODEFSEDEST"));
 
                 CasExecution cas = "NORMAL".equals(pidx.get("CAS")) ? CasExecution.NORMAL : CasExecution.REVERSION;
                 String cdeAgenceSource = pidx.get("CODEAGENCESOURCE");
                 String cdeAgenceDest = pidx.get("CODEAGENCEDEST");
-                String codeOperationEx = (reference != null) ? reference : pidx.get("REFERENCE");
-                AgenceFse agenceFseSource = rechercheAgence(cdeAgenceSource, fseSource);
-                AgenceFse agenceFseDest = rechercheAgence(cdeAgenceDest, fseDest);
+                AgenceFse agenceFseSource = agenceDe(cdeAgenceSource, fseSource);
+                AgenceFse agenceFseDest = agenceDe(cdeAgenceDest, fseDest);
                 String lockKey = typeService.getCodeTypeService() + "|" + codeOperationEx;
                 ReentrantLock lock = locks.computeIfAbsent(lockKey, k -> new ReentrantLock());
                 lock.lock();
@@ -164,43 +290,20 @@ public class PresentationServiceImpl implements PresentationService {
                     trans.setReferenceEx(codeOperationEx);
 
                     Set<LigneTransaction> lignesConstruites = getLigneTransaction(agenceFseSource, agenceFseDest, codeUo, fseSource, fseDest, listparamUser, new LinkedHashSet<>(listLigneShEcriture), cas);
-                    Oper op = new Oper();
-                    op.setFseCodeDest(fseDest.getCodeFse());
-                    op.setFseCodeSource(fseSource.getCodeFse());
-                    /*DEFINITION DU TERMINAL**/
-                    op.setTerminal(canal);
-                    JsonTransaction json = new JsonTransaction();
-                    trans.setLigneTransaction(lignesConstruites);
-                    json.setTransation(trans);
-                    op.setTextTransaction(json);
-                    op.setTypeService(typeService);
-                    op.setReference(codeOperationEx);
-                    op.setDateOperation(ZonedDateTime.now());
- 
-                    final Operation opSaved = operationService.save(op);
-
-                    List<LigneTransaction> tableauLigneTransaction = new ArrayList<>(lignesConstruites.size());
-
-
+                    ZonedDateTime maintenant = ZonedDateTime.now();
+                    String codeOperation = UUID.randomUUID().toString().toUpperCase();
+                    int rang = 1;
                     for (LigneTransaction lg : lignesConstruites) {
-                        JsonLigneTransaction lgJson = new JsonLigneTransaction();
-                        lgJson.setLigneTransation(lg);
-                        LigneOper lp = new LigneOper();
-                        lp.setTextLigneTransaction(lgJson);
-                        lp.setIdLgSchema(lg.getIdSchema());
-                        lp.setOperation(opSaved);
-                        lp.setRevers(0);
-                        lp.setExecute(0);
-                        LigneOper res = lgOperationService.save(lp);
-                        lg.setIdligne(res.getId() == null ? null : res.getId().toString());
-                        tableauLigneTransaction.add(lg);
+                        lg.setIdligne(Integer.toString(rang++));
                     }
+                    trans.setId(null);
+                    trans.setLigneTransaction(new LinkedHashSet<>(lignesConstruites));
+                    traces.put(codeOperationEx, new TraceMemoire(codeOperation, java.sql.Timestamp.from(maintenant.toInstant()),
+                            codeOperationEx, fseSource.getCodeFse(), fseDest.getCodeFse(), canal,
+                            typeService.getId(), maintenant));
+                    memoriser(clePlan, trans, pidx);
 
-                  
-                    trans.setId(opSaved.getId());
-                    trans.setLigneTransaction(new LinkedHashSet<>(tableauLigneTransaction));
-
-                    log.info("RECHERCHE AVEC SUCCES DE LA LIGNE DE TRANSACTION");
+                    log.debug("RECHERCHE AVEC SUCCES DE LA LIGNE DE TRANSACTION");
                 } else {
                     trans = null;
                 }
@@ -220,7 +323,7 @@ public class PresentationServiceImpl implements PresentationService {
             } else {
                 trans = null;
             }
-            log.info("FIN RECHERCHE DE LA LIGNE DE TRANSACTION");
+            log.debug("FIN RECHERCHE DE LA LIGNE DE TRANSACTION");
         } catch (Exception e) {
             System.out.println("Error" + e);
         }
@@ -288,9 +391,7 @@ public class PresentationServiceImpl implements PresentationService {
     }
 
     private AgenceFse rechercheAgence(String codeAgence, FournisseurFSE fse) {
-        AgenceFse agence = agenceService.findByCodeAgenceAndFournisseurServiceId(codeAgence, fse.getId());
-        return agence;
-
+        return agenceService.findByCodeAgenceAndFournisseurServiceId(codeAgence, fse.getId());
     }
 
     private String rechercheValeurDansTableau(List<ParametreUtilisateur> listeParametre, String param) {
@@ -499,5 +600,201 @@ public class PresentationServiceImpl implements PresentationService {
     @Override
     public Object setJsonResponseEntity(List<ResultMessage> rMsg) {
         throw new UnsupportedOperationException("Not supported yet."); //To change body of generated methods, choose Tools | Templates.
+    }
+
+    public OperationService.ResumeOperation resume(String reference) {
+        TraceMemoire trace = reference == null ? null : traces.get(reference);
+        if (trace == null) {
+            return new OperationService.ResumeOperation(null, null, reference);
+        }
+        return new OperationService.ResumeOperation(trace.codeOperation, trace.date, trace.reference);
+    }
+
+    public void cloturerApres(Long id, String reference, String message, String code, ExternalInfos external) {
+        if (id == null) {
+            archiver(reference, message, code, external);
+            return;
+        }
+        journal.execute(() -> {
+            try {
+                operationService.cloturer(id, message, code, xml(external));
+            } catch (RuntimeException ex) {
+                log.debug("clôture non écrite {}", id);
+            }
+        });
+    }
+
+    public void archiver(String reference, String message, String code, ExternalInfos external) {
+        TraceMemoire trace = reference == null ? null : traces.remove(reference);
+        if (trace == null) {
+            return;
+        }
+        String reponse = couper(message);
+        String codeMsg = couper(code);
+        journal.execute(() -> {
+            try {
+                jdbc.update(
+                        "insert into operation (extype, ack, code_operation, date_operation, fse_code_dest, fse_code_source, reference, reponse, codemsg, terminal, external_infos, type_service_id) values ('Oper', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        trace.codeOperation, trace.quand, trace.fseDest, trace.fseSource, trace.reference, reponse, codeMsg, trace.terminal, xml(external), trace.typeServiceId);
+            } catch (RuntimeException ex) {
+                log.debug("trace opération non écrite {}", trace.reference);
+            }
+        });
+    }
+
+    private static String xml(ExternalInfos external) {
+        if (external == null) {
+            return null;
+        }
+        try {
+            return Util.marshall(external, String.class);
+        } catch (JAXBException ex) {
+            return null;
+        }
+    }
+
+    private static String couper(String valeur) {
+        if (valeur == null || valeur.length() <= 255) {
+            return valeur;
+        }
+        return valeur.substring(0, 255);
+    }
+
+    private record TraceMemoire(String codeOperation, java.sql.Timestamp quand, String reference, String fseSource,
+            String fseDest, String terminal, Long typeServiceId, ZonedDateTime date) {
+    }
+
+    private record ModeleParam(String code, String fonction, String revers, String nom, ParamatreType type,
+            String valeur, List<String> sources) {
+    }
+
+    private record ModeleLigne(com.m2i.omnicanal.model.Methode methode, PrioriteExec priorite, Integer ordre,
+            Long idSchema, List<ModeleParam> params) {
+    }
+
+    private record Plan(List<ModeleLigne> lignes, long echeance) {
+    }
+
+    private static String clePlan(TypeService typeService, Map<String, String> pidx, String codeUo) {
+        return typeService.getCodeTypeService() + "|" + pidx.get("CODEFSESOURCE") + "|" + pidx.get("CODEFSEDEST")
+                + "|" + pidx.get("CODEAGENCESOURCE") + "|" + pidx.get("CODEAGENCEDEST") + "|" + pidx.get("CAS")
+                + "|" + codeUo;
+    }
+
+    private void memoriser(String cle, Transaction trans, Map<String, String> pidx) {
+        if (trans.getLigneTransaction() == null || trans.getLigneTransaction().isEmpty()) {
+            return;
+        }
+        List<ModeleLigne> lignes = new ArrayList<>();
+        for (LigneTransaction lg : trans.getLigneTransaction()) {
+            if (lg.getMethodeApi() == null) {
+                return;
+            }
+            lg.getMethodeApi().getId();
+            List<ModeleParam> params = new ArrayList<>();
+            if (lg.getParametreService() != null) {
+                for (Parametre param : lg.getParametreService()) {
+                    params.add(new ModeleParam(param.getCodeParametre(), param.getCodeParametreFonction(),
+                            param.getCodeParametreRevers(), param.getNomParametre(), param.getTypeParametre(),
+                            param.getValeur(), sources(pidx, param.getValeur())));
+                }
+            }
+            lignes.add(new ModeleLigne(lg.getMethodeApi(), lg.getPriorite(), lg.getOrdre(), lg.getIdSchema(), List.copyOf(params)));
+        }
+        if (plans.size() > 32) {
+            plans.clear();
+        }
+        plans.put(cle, new Plan(List.copyOf(lignes), System.currentTimeMillis() + LECTURE_MS));
+    }
+
+    private Transaction instancier(Plan plan, Map<String, String> pidx, String reference, String canal, TypeService typeService) {
+        Transaction trans = new Transaction();
+        trans.setTerminal(canal);
+        trans.setReferenceEx(reference);
+        Set<LigneTransaction> lignes = new LinkedHashSet<>();
+        int rang = 1;
+        for (ModeleLigne modele : plan.lignes) {
+            LigneTransaction lg = new LigneTransaction();
+            lg.setMethodeApi(modele.methode);
+            lg.setPriorite(modele.priorite);
+            lg.setOrdre(modele.ordre);
+            lg.setIdSchema(modele.idSchema);
+            lg.setIdligne(Integer.toString(rang++));
+            Set<Parametre> params = new LinkedHashSet<>();
+            for (ModeleParam modeleParam : modele.params) {
+                Parametre param = new Parametre();
+                param.setCodeParametre(modeleParam.code);
+                param.setCodeParametreFonction(modeleParam.fonction);
+                param.setCodeParametreRevers(modeleParam.revers);
+                param.setNomParametre(modeleParam.nom);
+                param.setTypeParametre(modeleParam.type);
+                String valeur = valeurLiee(pidx, modeleParam);
+                if (valeur == null) {
+                    return null;
+                }
+                param.setValeur(valeur);
+                params.add(param);
+            }
+            lg.setParametreService(params);
+            lg.setZeroExiste(montantNul(params) ? 1 : 0);
+            lignes.add(lg);
+        }
+        trans.setId(null);
+        trans.setLigneTransaction(lignes);
+        ZonedDateTime maintenant = ZonedDateTime.now();
+        String codeOperation = UUID.randomUUID().toString().toUpperCase();
+        traces.put(reference, new TraceMemoire(codeOperation, java.sql.Timestamp.from(maintenant.toInstant()),
+                reference, pidx.get("CODEFSESOURCE"), pidx.get("CODEFSEDEST"), canal, typeService.getId(), maintenant));
+        return trans;
+    }
+
+    private static List<String> sources(Map<String, String> pidx, String valeur) {
+        if (valeur == null || valeur.isEmpty()) {
+            return List.of();
+        }
+        List<String> codes = new ArrayList<>();
+        for (Map.Entry<String, String> entree : pidx.entrySet()) {
+            if (valeur.equals(entree.getValue())) {
+                codes.add(entree.getKey());
+            }
+        }
+        return List.copyOf(codes);
+    }
+
+    /** Valeur fixe, ou la valeur actuelle des champs de la requête qui l'ont fournie. */
+    private static String valeurLiee(Map<String, String> pidx, ModeleParam modele) {
+        if (modele.sources.isEmpty()) {
+            return modele.valeur;
+        }
+        String retenue = null;
+        for (String code : modele.sources) {
+            if (!pidx.containsKey(code)) {
+                return null;
+            }
+            String actuelle = pidx.get(code);
+            if (retenue == null) {
+                retenue = actuelle;
+            } else if (!retenue.equals(actuelle)) {
+                return null;
+            }
+        }
+        return retenue;
+    }
+
+    private static boolean montantNul(Set<Parametre> params) {
+        for (Parametre param : params) {
+            if (!"MONTANT".equals(param.getCodeParametreFonction()) || param.getValeur() == null) {
+                continue;
+            }
+            String valeur = param.getValeur().isEmpty() ? "0" : param.getValeur();
+            try {
+                if (Double.parseDouble(valeur) == 0D) {
+                    return true;
+                }
+            } catch (NumberFormatException ex) {
+                return false;
+            }
+        }
+        return false;
     }
 }

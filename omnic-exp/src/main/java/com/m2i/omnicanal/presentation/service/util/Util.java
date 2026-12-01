@@ -7,6 +7,7 @@ package com.m2i.omnicanal.presentation.service.util;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.xml.bind.JAXBContext;
 import javax.xml.bind.JAXBException;
 import javax.xml.bind.Marshaller;
@@ -19,10 +20,22 @@ import javax.xml.bind.annotation.adapters.XmlAdapter;
  */
 public class Util {
 
+    private static final ConcurrentHashMap<Class<?>, JAXBContext> contextes = new ConcurrentHashMap<>();
+
+    private static JAXBContext contexte(Class<?> type) throws JAXBException {
+        JAXBContext connu = contextes.get(type);
+        if (connu != null) {
+            return connu;
+        }
+        JAXBContext cree = JAXBContext.newInstance(type);
+        JAXBContext deja = contextes.putIfAbsent(type, cree);
+        return deja == null ? cree : deja;
+    }
+
     public static <T extends String> T marshall(Object classObject, Class<T> resultClass) throws JAXBException {
-        JAXBContext context = JAXBContext.newInstance(classObject.getClass());
+        JAXBContext context = contexte(classObject.getClass());
         Marshaller marchaller = context.createMarshaller();
-        marchaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.TRUE);
+        marchaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.FALSE);
 
         StringWriter sw = new StringWriter();
         marchaller.marshal(classObject, sw);
@@ -35,7 +48,7 @@ public class Util {
 
         String strEntry = body.trim();
         StringReader reader = new StringReader(strEntry.replaceAll("<?xml version=\"1.0\"?>", ""));
-        JAXBContext context = JAXBContext.newInstance(resultClass);
+        JAXBContext context = contexte(resultClass);
         Unmarshaller unmarchaller = context.createUnmarshaller();
         return (T) (Object) unmarchaller.unmarshal(reader);
     }

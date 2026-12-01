@@ -31,6 +31,9 @@ import org.springframework.stereotype.Repository;
 @SuppressWarnings("unused")
 @Repository
 public interface OperationRepository extends JpaRepository<Operation, Long> {
+  @Query(value = "select id from operation where code_externe = ?1 and statut = 'PAYE' and montant_op = ?2 and compte_src_id = ?3 and compte_dest_id = ?4 limit 1", nativeQuery = true)
+  List<Number> findVirementDejaPaye(String reference, BigDecimal montant, Long debitId, Long creditId);
+
   Operation findTopByCodeRetraitAndMontantOp(String code, BigDecimal montant);
 
   Operation findTopByCodeRetrait(String code);

@@ -1,0 +1,36 @@
+{
+  "formio": {
+    "display": "form",
+    "components": [
+      {
+        "type": "htmlelement",
+        "key": "recap",
+        "tag": "p",
+        "content": "Le compte est débité. Confirmez la remise du cash au client."
+      },
+      {
+        "type": "checkbox",
+        "key": "confirmAgentPayout",
+        "label": "Le cash a été remis au client",
+        "input": true,
+        "defaultValue": false,
+        "validate": { "required": true }
+      },
+      {
+        "type": "button",
+        "key": "submit",
+        "label": "Submit",
+        "input": true,
+        "hidden": true
+      }
+    ]
+  },
+  "i18n": {
+    "fr": {
+      "Le cash a été remis au client": "Le cash a été remis au client"
+    },
+    "en": {
+      "Le cash a été remis au client": "Cash was handed to the customer"
+    }
+  }
+}

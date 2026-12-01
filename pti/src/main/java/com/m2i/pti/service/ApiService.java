@@ -1,6 +1,7 @@
 package com.m2i.pti.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.m2i.omnicanal.outils.restclient.AuthTokenInfo;
@@ -41,6 +42,15 @@ import jakarta.xml.bind.JAXBException;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.entity.ByteArrayEntity;
+import org.apache.http.entity.ContentType;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
+import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
+import org.apache.http.util.EntityUtils;
 import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,7 +62,10 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.StopWatch;
@@ -87,6 +100,12 @@ public class ApiService {
     private static final String PARAM_MACHINE = "api/gen-cert/v1/gencert?adresseIp={adresseIp}&uuid={uuid}&libelleOrganisation={libelleOrganisation}&currentUser={currentUser}&caKey={caKey}&hostId={hostId}&p12Pass={p12Pass}";
     private static final String ADRESSE_AUTORISER = "api/gen-cert/v1/allowMachine?adresses={adresses}";
     private final Logger log = LoggerFactory.getLogger(ApiService.class);
+    private static final LectureRegles CANAUX = new LectureRegles();
+    private static final LectureRegles NOMS = new LectureRegles();
+
+    public static void viderCanaux() {
+        CANAUX.vider();
+    }
 
     private final String clientId;
     private final String secretWord;
@@ -98,6 +117,10 @@ public class ApiService {
     private final CompteService compteService;
     private final UniteOrganisationService uniteOrganisationService;
     private final String URL_PRESENTATION = "/api/omnicanalPresentation";
+    private static final ObjectMapper OMNICANAL_JSON = new ObjectMapper()
+            .findAndRegisterModules()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final CloseableHttpClient omnicanalHttp = clientOmnicanal();
     private final PersonneService personneService;
     private final UniteOrganisationRepository uniteOrganisationRepository;
     private final RegleCommissionService regleCommissionService;
@@ -984,9 +1007,7 @@ public class ApiService {
                 if (operation.getEmetteur().getPersonne().getTelephone() != null) {
                     telephone = operation.getEmetteur().getPersonne().getTelephone();
                     if (operation.getEmetteur().getPersonne().getPersonnePhysique() != null) {
-                        PersonnePhysiqueDTO personnePhysiqueDTO = personnePhysiqueRepository.findByIdReport(operation.getEmetteur().getPersonne().getPersonnePhysique().getId());
-                        String clientEmet = personnePhysiqueDTO.getNomClient();
-                        clientEmet = removeSpecialCaractere(clientEmet);
+                        String clientEmet = removeSpecialCaractere(nomClient(operation.getEmetteur().getPersonne().getPersonnePhysique().getId()));
                         desc = desc + " de " + clientEmet + " " + telephone;
                     } else {
                         desc = desc + " de " + telephone;
@@ -1010,9 +1031,7 @@ public class ApiService {
                         if (operation.getEmetteur() != null && operation.getBeneficaire().getPersonne().equals(operation.getEmetteur().getPersonne())) {
                             desc = desc + " vers lui même ";
                         } else {
-                            PersonnePhysiqueDTO personnePhysiqueDTO = personnePhysiqueRepository.findByIdReport(operation.getBeneficaire().getPersonne().getPersonnePhysique().getId());
-                            String clientBenef = personnePhysiqueDTO.getNomClient();
-                            clientBenef = removeSpecialCaractere(clientBenef);
+                            String clientBenef = removeSpecialCaractere(nomClient(operation.getBeneficaire().getPersonne().getPersonnePhysique().getId()));
                             desc = desc + " vers " + clientBenef + " " + telephone;
                         }
 
@@ -1026,6 +1045,17 @@ public class ApiService {
         }
         desc = removeDiacritics(desc);
         return desc;
+    }
+
+    private String nomClient(Long personnePhysiqueId) {
+        List<String> trouves = NOMS.lireSiTrouve(LectureRegles.cle("nom", personnePhysiqueId), () -> {
+            PersonnePhysiqueDTO personne = personnePhysiqueRepository.findByIdReport(personnePhysiqueId);
+            if (personne == null || personne.getNomClient() == null) {
+                return List.of();
+            }
+            return List.of(personne.getNomClient());
+        });
+        return trouves.isEmpty() ? "" : trouves.get(0);
     }
 
     /**
@@ -1692,10 +1722,14 @@ public class ApiService {
             }
 
         }
-        log.info("RECHERCHE DU CANAL DE L'ORGANISATION " + uniteOrganisationId);
-        log.info("RECHERCHE DU CANAL TYPE SERVICE " + typeServiceId);
-        log.info("RECHERCHE DU CANAL TYPE APPLICATION " + application);
+        Long serviceCle = typeServiceId;
+        Long organisationCle = uniteOrganisationId;
+        String applicationCle = application;
+        List<String> memorises = CANAUX.lire(LectureRegles.cle(serviceCle, applicationCle, organisationCle), () -> List.of(lireCanal(serviceCle, applicationCle, organisationCle)));
+        return memorises.get(0);
+    }
 
+    private String lireCanal(Long typeServiceId, String application, Long uniteOrganisationId) {
         List<ParamCanal> listparamCanal = paramCanalRepository.getParamCanalApplication(typeServiceId, Application.valueOf(application), uniteOrganisationId);
         String sousCanal = "";
         if (listparamCanal != null && listparamCanal.size() > 0) {
@@ -1703,7 +1737,6 @@ public class ApiService {
             if (listparamCanal.get(0).getSousCanal() != null) {
                 sousCanal = listparamCanal.get(0).getSousCanal();
                 canal = listparamCanal.get(0).getCanal() + "#" + sousCanal;
-                log.info("RETOUR DU CANAL" + canal);
                 return canal;
 
             }
@@ -1739,16 +1772,7 @@ public class ApiService {
     public Result sendRequestComptabilisationOfAccountAccountToOmnicanal(UniteOrganisation uoSrc, UniteOrganisation uoDest, Operation operation, UniteOrganisation fseSrc, UniteOrganisation fseDest, Compte compteClientSrc, Compte compteClientDest, Boolean normal, Boolean avecFrais, Compte cptCommission) throws IOException {
 
         StopWatch stopWatch = new StopWatch("accès à l'omnicanal");
-        log.info("Service de comptabilisation d'une operaiton de virement");
-        ///  restClient.sendTokenRequest();
-
-        RestClient localRestClient = setParam();
-          AuthTokenInfo tokeinfo = null;//localRestClient.sendTokenRequest();
-
-        localRestClient.setRestServerUri(this.url + URL_PRESENTATION);
-        stopWatch.start("1. FIND TOKEN");
-        // AuthTokenInfo tokeinfo = null; //=  restClient.sendTokenRequest();
-        stopWatch.stop();
+        log.debug("Service de comptabilisation d'une operaiton de virement");
         String codeOfCompteCommission = "";
 
         // log.info("COMPTE SRC:" + compteClientSrc != null ? compteClientSrc.getValeurCompte() : null);
@@ -1764,7 +1788,7 @@ public class ApiService {
         } else if (compteClientSrc != null && compteClientSrc.getCategorieCompte().equals(CategorieCompte.CARTE) && compteClientSrc.getCarte() != null) {
             parametres = ajouParameCard(compteClientSrc.getCarte(), parametres);
         }
-        log.info("Recherche du compte commission");
+        log.debug("Recherche du compte commission");
         CompteBanque cptCommBanqueDest = convertCompte(cptCommission);
         if (cptCommission != null && cptCommBanqueDest != null) {
             codeOfCompteCommission = cptCommission.getValeurCompte() + "#" + cptCommBanqueDest.getCodeAgence() + "#" + cptCommBanqueDest.getCodeBanque();
@@ -1772,7 +1796,7 @@ public class ApiService {
 
         }
         if (compteClientSrc != null && compteClientDest != null && clientBanqueSrc != null && clientBanqueDest != null) {
-            log.info("les comptes sont trouvees");
+            log.debug("les comptes sont trouvees");
             stopWatch.start("2. AUTRES TRAITEMENT OMNIC ");
             String codeOfCompteClientSrc = compteClientSrc.getValeurCompte() + "#" + clientBanqueSrc.getCodeAgence() + "#" + clientBanqueSrc.getCodeBanque();
             String codeOfCompteClientDest = compteClientDest.getValeurCompte() + "#" + clientBanqueDest.getCodeAgence() + "#" + clientBanqueDest.getCodeBanque();
@@ -1783,7 +1807,7 @@ public class ApiService {
             // prise en charge des frais
             UniteOrganisation uo = uniteOrganisationService.findOneById(operation.getPointVente().getUniteOrganisation().getId());
 
-            log.info("Selection de L'UO");
+            log.debug("Selection de L'UO");
             TypeUniteOrganisation typeUniteOrganisa = typeUniteOrganisationRepository.findById(uo.getTypeUO().getId()).orElse(null);
 
             RegleCommission regleCommission = null;
@@ -1846,22 +1870,12 @@ public class ApiService {
             stopWatch.stop();
             stopWatch.start("3. APPEL A OMINC TRAITEMENT OMNIC ");
 
-            ResponseEntity result = localRestClient.getRessourcesObject(tokeinfo, param, "POST");
+            Result resultOp = appelPresentation(param);
             stopWatch.stop();
-            if (result != null) {
-                stopWatch.start("3. TRAITEMENT REPONSE A OMINC TRAITEMENT OMNIC ");
-                log.info("REPONSE DU TRAITEMENT" + result.getBody());
-                Result resultOp = localRestClient.convert(result.getBody(), Result.class);
-                if (resultOp != null) {
-                    resultOp.setDesc(message);
-                }
-                stopWatch.stop();
-
-                System.out.println(stopWatch.prettyPrint());
-                return resultOp;
-            } else {
-                return null;
+            if (resultOp != null) {
+                resultOp.setDesc(message);
             }
+            return resultOp;
 
         } else {
             throw new CustomParameterizedException("Les comptes de comptabilisation sont introuvables.");
@@ -1887,7 +1901,7 @@ public class ApiService {
 
             return codeOfComptSrcFrais;
         } else {
-            log.info("Pas de regle de commission");
+            log.debug("Pas de regle de commission");
             CompteBanque compteBanque = convertCompte(compteOperationActeur);
             if (compteBanque != null) {
                 if (compteBanque.getCodeAgence() != "") {
@@ -1907,11 +1921,11 @@ public class ApiService {
      * @param parametres
      */
     private String showLogs(List<ParametreUserDTO> parametres) {
-        log.info("Paramètres de comptabilsiation :: ");
+        log.debug("Paramètres de comptabilsiation");
         String message = "";
         for (ParametreUserDTO param : parametres) {
             message += param.getCodeParametre() + ":" + param.getValeur() + " ";
-            log.info(param.getCodeParametre() + "    #" + param.getValeur());
+            log.debug("{} #{}", param.getCodeParametre(), param.getValeur());
         }
         return message;
     }
@@ -1921,7 +1935,7 @@ public class ApiService {
      * @param codeService
      * @return
      */
-    private synchronized ParametreDTO setParams(List<ParametreUserDTO> parametres, String codeService, String reference) {
+    private ParametreDTO setParams(List<ParametreUserDTO> parametres, String codeService, String reference) {
         ParametreDTO param = new ParametreDTO();
         param.setCodeService(codeService); //code du type de service
         param.setCodeUniteOrganisation("01");//code UO
@@ -1930,6 +1944,60 @@ public class ApiService {
         param.setReferenceExterne(reference);
         param.setParam(parametres);
         return param;
+    }
+
+    private static CloseableHttpClient clientOmnicanal() {
+        PoolingHttpClientConnectionManager connexions = new PoolingHttpClientConnectionManager();
+        connexions.setMaxTotal(256);
+        connexions.setDefaultMaxPerRoute(256);
+        connexions.setValidateAfterInactivity(1_000);
+        RequestConfig delais = RequestConfig.custom()
+                .setConnectTimeout(2_000)
+                .setConnectionRequestTimeout(2_000)
+                .setSocketTimeout(8_000)
+                .build();
+        return HttpClients.custom()
+                .setConnectionManager(connexions)
+                .setDefaultRequestConfig(delais)
+                .disableAutomaticRetries()
+                .build();
+    }
+
+    private TransactionTemplate sansTransaction;
+
+    @Autowired
+    void reglageSansTransaction(PlatformTransactionManager manager) {
+        TransactionTemplate modele = new TransactionTemplate(manager);
+        modele.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        this.sansTransaction = modele;
+    }
+
+    private Result appelPresentation(ParametreDTO param) throws IOException {
+        try {
+            return sansTransaction.execute(status -> {
+                try {
+                    return envoyerPresentation(param);
+                } catch (IOException ex) {
+                    throw new java.io.UncheckedIOException(ex);
+                }
+            });
+        } catch (java.io.UncheckedIOException ex) {
+            throw ex.getCause();
+        }
+    }
+
+    private Result envoyerPresentation(ParametreDTO param) throws IOException {
+        HttpPost demande = new HttpPost(this.url + URL_PRESENTATION);
+        demande.setHeader("Accept", "application/json");
+        demande.setEntity(new ByteArrayEntity(OMNICANAL_JSON.writeValueAsBytes(param), ContentType.APPLICATION_JSON));
+        try (CloseableHttpResponse reponse = omnicanalHttp.execute(demande)) {
+            int statut = reponse.getStatusLine().getStatusCode();
+            byte[] corps = reponse.getEntity() == null ? null : EntityUtils.toByteArray(reponse.getEntity());
+            if (statut >= 300 || corps == null || corps.length == 0) {
+                return null;
+            }
+            return OMNICANAL_JSON.readValue(corps, Result.class);
+        }
     }
 
     /*une classe privée qui permet d'envoyer  des message*/
@@ -2796,46 +2864,50 @@ public class ApiService {
      * @return
      */
     private CompteBanque convertCompte(Compte compte) {
-        log.info("Entree de la fonction convertcompte");
-        Compte cpt = null;
-        if (compte != null) {
-            if (compte.getId() != null) {
-
-                if (compte.getCategorieCompte().equals(CategorieCompte.AUTRE)) {
-                    log.info("Type de compte AUTRE");
-                    cpt = compteService.findCompteAutreByOne(compte.getId());
-
-                } else if (compte.getCategorieCompte().equals(CategorieCompte.BANQUE)) {
-                    log.info("Type de compte BANQUE");
-                    cpt = compteService.findCompteBanqueByOne(compte.getId());
-                } else if (compte.getCategorieCompte().equals(CategorieCompte.CARTE)) {
-                    log.info("Type de compte CARTE");
-                    cpt = compteService.findCompteCarteByOne(compte.getId());
-                }
-
-            }
-            if (cpt != null) {
-                if (cpt.getCompteBanque() != null) {
-                    log.info("Compte Banque trouvée" + cpt.getNumeroCourt());
-                    return compte.getCompteBanque();
-                } else if (cpt.getCarte() != null && compte.getCategorieCompte().equals(CategorieCompte.CARTE)) {
-                    CompteBanque compteBanque = new CompteBanque();
-                    compteBanque.codeAgence(cpt.getCarte().getLast4Digit());
-                    compteBanque.codeBanque("");
-                    return compteBanque;
-                } else if (cpt.getCompteAutre() != null) {
-                    CompteBanque compteBanque = new CompteBanque();
-                    compteBanque.codeAgence("");
-                    compteBanque.codeBanque("");
-                    return compteBanque;
-
-                }
-
-            }
-
+        if (compte == null || compte.getId() == null || compte.getCategorieCompte() == null) {
+            return null;
         }
-        log.info("Compte Banque non trouvée");
-        log.info("fin de la fonction convertcompte");
+        if (compte.getCategorieCompte().equals(CategorieCompte.BANQUE) && compte.getCompteBanque() != null) {
+            return compte.getCompteBanque();
+        }
+        if (compte.getCategorieCompte().equals(CategorieCompte.CARTE) && compte.getCarte() != null) {
+            CompteBanque deja = new CompteBanque();
+            deja.codeAgence(compte.getCarte().getLast4Digit());
+            deja.codeBanque("");
+            return deja;
+        }
+        if (compte.getCategorieCompte().equals(CategorieCompte.AUTRE) && compte.getCompteAutre() != null) {
+            CompteBanque deja = new CompteBanque();
+            deja.codeAgence("");
+            deja.codeBanque("");
+            return deja;
+        }
+        Compte cpt = null;
+        if (compte.getCategorieCompte().equals(CategorieCompte.AUTRE)) {
+            cpt = compteService.findCompteAutreByOne(compte.getId());
+        } else if (compte.getCategorieCompte().equals(CategorieCompte.BANQUE)) {
+            cpt = compteService.findCompteBanqueByOne(compte.getId());
+        } else if (compte.getCategorieCompte().equals(CategorieCompte.CARTE)) {
+            cpt = compteService.findCompteCarteByOne(compte.getId());
+        }
+        if (cpt == null) {
+            return null;
+        }
+        if (cpt.getCompteBanque() != null) {
+            return compte.getCompteBanque();
+        }
+        if (cpt.getCarte() != null && compte.getCategorieCompte().equals(CategorieCompte.CARTE)) {
+            CompteBanque compteBanque = new CompteBanque();
+            compteBanque.codeAgence(cpt.getCarte().getLast4Digit());
+            compteBanque.codeBanque("");
+            return compteBanque;
+        }
+        if (cpt.getCompteAutre() != null) {
+            CompteBanque compteBanque = new CompteBanque();
+            compteBanque.codeAgence("");
+            compteBanque.codeBanque("");
+            return compteBanque;
+        }
         return null;
     }
 

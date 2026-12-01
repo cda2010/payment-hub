@@ -64,6 +64,7 @@ public class SecurityConfiguration {
                                 "/api/reporting/**",
                                 "/api/load-data-from-pentaho",
                                 "/api/backoffice/**",
+                                "/api/gateway/ledger-mouvements",
                                 "/management/health",
                                 "/verification/**"
                         ).permitAll()

@@ -24,6 +24,7 @@ public class OutboxKafkaPublisher {
 
     private final GatewayEventsProperties properties;
     private volatile KafkaProducer<String, String> producer;
+    private volatile KafkaProducer<String, String> transferProducer;
 
     public OutboxKafkaPublisher(GatewayEventsProperties properties) {
         this.properties = properties;
@@ -31,6 +32,24 @@ public class OutboxKafkaPublisher {
 
     public boolean enabled() {
         return properties.kafkaEnabled();
+    }
+
+    /**
+     * Accusé du courtier exigé. N'est pas soumis au drapeau kafka général :
+     * sans accusé, l'outbox reste en attente.
+     */
+    public void publishTransfer(DomainOutbox row) {
+        if (row == null) {
+            return;
+        }
+        try {
+            String key = row.getAggregateId();
+            KafkaProducer<String, String> p = transferProducer();
+            p.send(new ProducerRecord<>(transferTopic(), key, row.getPayloadJson()))
+                    .get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("Échec publish virement Kafka: " + e.getMessage(), e);
+        }
     }
 
     public void publish(DomainOutbox row) {
@@ -50,6 +69,36 @@ public class OutboxKafkaPublisher {
             p.send(new ProducerRecord<>(properties.kafkaTopic(), key, value)).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException("Échec publish Kafka outbox: " + e.getMessage(), e);
+        }
+    }
+
+    private String transferTopic() {
+        return "payment.omnicanal.transfer";
+    }
+
+    private KafkaProducer<String, String> transferProducer() {
+        KafkaProducer<String, String> existing = transferProducer;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (transferProducer == null) {
+                Properties props = new Properties();
+                props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, properties.kafkaBootstrapServers());
+                props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+                props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+                props.put(ProducerConfig.ACKS_CONFIG, "all");
+                props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
+                props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, "1");
+                props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "2000");
+                props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "4000");
+                props.put(ProducerConfig.RETRIES_CONFIG, "3");
+                props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "8000");
+                transferProducer = new KafkaProducer<>(props);
+                log.info("Producteur virement Kafka → {} topic={}",
+                        properties.kafkaBootstrapServers(), transferTopic());
+            }
+            return transferProducer;
         }
     }
 
@@ -79,6 +128,10 @@ public class OutboxKafkaPublisher {
         KafkaProducer<String, String> p = producer;
         if (p != null) {
             p.close();
+        }
+        KafkaProducer<String, String> transfer = transferProducer;
+        if (transfer != null) {
+            transfer.close();
         }
     }
 

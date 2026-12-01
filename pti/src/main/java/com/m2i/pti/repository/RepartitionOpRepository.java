@@ -14,4 +14,6 @@ import org.springframework.data.jpa.repository.*;
 @Repository
 public interface RepartitionOpRepository extends JpaRepository<RepartitionOp, Long> {
    RepartitionOp findByActeurAndOperationId(Acteur acteur, Long operationId);
+
+   java.util.List<RepartitionOp> findByOperationId(Long operationId);
 }

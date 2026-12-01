@@ -4,6 +4,7 @@ import com.m2i.omnicanal.model.Api;
 import com.m2i.omnicanal.model.Operation;
 import com.m2i.omnicanal.presentation.domain.MethodeFonction;
 import com.m2i.omnicanal.presentation.domain.Oper;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
@@ -50,6 +51,13 @@ public interface OperationService {
     public Long findByReference(String codeOperationEx);
 
     public void enregistreHistoriqueAppel(Api api, MethodeFonction methode, String codeReponse, String msg, Long duree);
-        public  Oper findByReferenceEx(String codeOperationEx);
 
+    public Oper findByReferenceEx(String codeOperationEx);
+
+    ResumeOperation lireCloture(Long id);
+
+    void cloturer(Long id, String reponse, String codeMsg, String externalInfos);
+
+    record ResumeOperation(String codeOperation, java.time.ZonedDateTime dateOperation, String reference) {
+    }
 }

@@ -7,5 +7,6 @@
  <!-- <include file="config/liquibase/changelog/00000000000000_initial_schema.xml" relativeToChangelogFile="false"/> -->
   <include file="config/liquibase/changelog/added_column_unite_organisation_from_OauthClientDetails.xml" relativeToChangelogFile="false"/>
   <include file="config/liquibase/changelog/added_column_profil_from_OauthClientDetails.xml" relativeToChangelogFile="false"/>
+  <include file="config/liquibase/changelog/20261121183000_added_entity_LedgerAppliedMovement.xml" relativeToChangelogFile="false"/>
 
 </databaseChangeLog>

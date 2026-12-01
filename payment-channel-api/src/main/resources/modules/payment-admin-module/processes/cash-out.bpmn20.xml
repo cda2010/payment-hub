@@ -18,8 +18,9 @@
   -->
   <process id="cashOut" name="Cash-out (Catalog)" isExecutable="true">
     <documentation>
-      Montant → compte source → branche withdrawalChannel → frais → rules → récap → OTP →
-      fulfill (GAB voucher | agent | agence) → notify.
+      Montant → compte source → branche withdrawalChannel → frais → rules → récap → OTP.
+      Agent : pause de débit, puis écran de remise. GAB et agence : écran de confirmation
+      avant la notification. Aucune de ces remises ne se termine seule.
     </documentation>
 
     <startEvent id="start" name="Start"/>
@@ -88,46 +89,40 @@
     <!-- ── withdrawalChannel : fulfill ───────────────────────────────────── -->
     <exclusiveGateway id="gw_withdrawalFulfill" name="Fulfill by channel?"
                       default="flow_fulfill_agent_default"/>
-    <sequenceFlow id="flow_fulfill_agent" sourceRef="gw_withdrawalFulfill" targetRef="EXECUTE_CASHOUT">
+    <sequenceFlow id="flow_fulfill_agent" sourceRef="gw_withdrawalFulfill" targetRef="READY_TO_TRANSFER">
       <conditionExpression xsi:type="tFormalExpression"><![CDATA[${withdrawalChannel == 'AGENT'}]]></conditionExpression>
     </sequenceFlow>
     <sequenceFlow id="flow_fulfill_gab" sourceRef="gw_withdrawalFulfill" targetRef="GENERATE_VOUCHER">
       <conditionExpression xsi:type="tFormalExpression"><![CDATA[${withdrawalChannel == 'GAB'}]]></conditionExpression>
     </sequenceFlow>
-    <sequenceFlow id="flow_fulfill_agency" sourceRef="gw_withdrawalFulfill" targetRef="FULFILL_AGENCY">
+    <sequenceFlow id="flow_fulfill_agency" sourceRef="gw_withdrawalFulfill" targetRef="CONFIRM_AGENCY_HANDOFF">
       <conditionExpression xsi:type="tFormalExpression"><![CDATA[${withdrawalChannel == 'AGENCY'}]]></conditionExpression>
     </sequenceFlow>
-    <sequenceFlow id="flow_fulfill_agent_default" sourceRef="gw_withdrawalFulfill" targetRef="EXECUTE_CASHOUT"/>
+    <sequenceFlow id="flow_fulfill_agent_default" sourceRef="gw_withdrawalFulfill" targetRef="READY_TO_TRANSFER"/>
 
-    <!-- AGENT : débit → attente remise (pas de voucher) -->
-    <serviceTask id="EXECUTE_CASHOUT" name="08 Debit source (agent)"
-                 flowable:delegateExpression="${catalogStepDelegate}"
+    <!-- AGENT : ordre de débit, puis écran de remise après le callback -->
+    <receiveTask id="READY_TO_TRANSFER" name="08 Ready to transfer"
                  pay:capability="EXECUTE_CASHOUT"
-                 pay:actorRole="SOURCE"
                  pay:operation="TRANSFERT"/>
-    <sequenceFlow id="flow_08" sourceRef="EXECUTE_CASHOUT" targetRef="WAIT_AGENT_PAYOUT"/>
+    <sequenceFlow id="flow_08" sourceRef="READY_TO_TRANSFER" targetRef="CONFIRM_AGENT_PAYOUT"/>
 
-    <serviceTask id="WAIT_AGENT_PAYOUT" name="09 Wait agent payout"
-                 flowable:delegateExpression="${catalogStepDelegate}"
-                 pay:capability="WAIT"/>
-    <sequenceFlow id="flow_10" sourceRef="WAIT_AGENT_PAYOUT" targetRef="NOTIFY"/>
+    <userTask id="CONFIRM_AGENT_PAYOUT" name="09 Agent hands cash"
+              flowable:formKey="cash-out-payout"/>
+    <sequenceFlow id="flow_10" sourceRef="CONFIRM_AGENT_PAYOUT" targetRef="NOTIFY"/>
 
-    <!-- GAB : code retrait → attente saisie au distributeur -->
+    <!-- GAB : code retrait, puis confirmation que le distributeur a payé -->
     <serviceTask id="GENERATE_VOUCHER" name="08 Generate GAB withdrawal code"
                  flowable:delegateExpression="${catalogStepDelegate}"
                  pay:capability="GENERATE_CODE"/>
-    <sequenceFlow id="flow_09" sourceRef="GENERATE_VOUCHER" targetRef="WAIT_GAB_WITHDRAWAL"/>
+    <sequenceFlow id="flow_09" sourceRef="GENERATE_VOUCHER" targetRef="CONFIRM_GAB_WITHDRAWAL"/>
 
-    <serviceTask id="WAIT_GAB_WITHDRAWAL" name="09 Wait GAB withdrawal"
-                 flowable:delegateExpression="${catalogStepDelegate}"
-                 pay:capability="WAIT"/>
-    <sequenceFlow id="flow_gab_wait" sourceRef="WAIT_GAB_WITHDRAWAL" targetRef="NOTIFY"/>
+    <userTask id="CONFIRM_GAB_WITHDRAWAL" name="09 GAB withdrawal done"
+              flowable:formKey="cash-out-gab-done"/>
+    <sequenceFlow id="flow_gab_wait" sourceRef="CONFIRM_GAB_WITHDRAWAL" targetRef="NOTIFY"/>
 
-    <!-- AGENCY (stub rail — soft PASS jusqu'à capability agence) -->
-    <serviceTask id="FULFILL_AGENCY" name="08 Fulfill agency withdrawal"
-                 flowable:delegateExpression="${catalogStepDelegate}"
-                 pay:capability="WAIT"/>
-    <sequenceFlow id="flow_agency_fulfill" sourceRef="FULFILL_AGENCY" targetRef="NOTIFY"/>
+    <userTask id="CONFIRM_AGENCY_HANDOFF" name="08 Agency hands cash"
+              flowable:formKey="cash-out-agency-done"/>
+    <sequenceFlow id="flow_agency_fulfill" sourceRef="CONFIRM_AGENCY_HANDOFF" targetRef="NOTIFY"/>
 
     <serviceTask id="NOTIFY" name="11 Notify"
                  flowable:delegateExpression="${catalogStepDelegate}"
@@ -178,19 +173,19 @@
       <bpmndi:BPMNShape id="gw_withdrawalFulfill_di" bpmnElement="gw_withdrawalFulfill">
         <omgdc:Bounds x="425" y="485" width="40" height="40"/>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EXECUTE_CASHOUT_di" bpmnElement="EXECUTE_CASHOUT">
+      <bpmndi:BPMNShape id="READY_TO_TRANSFER_di" bpmnElement="READY_TO_TRANSFER">
         <omgdc:Bounds x="510" y="400" width="120" height="80"/>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="WAIT_AGENT_PAYOUT_di" bpmnElement="WAIT_AGENT_PAYOUT">
+      <bpmndi:BPMNShape id="CONFIRM_AGENT_PAYOUT_di" bpmnElement="CONFIRM_AGENT_PAYOUT">
         <omgdc:Bounds x="660" y="400" width="120" height="80"/>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="GENERATE_VOUCHER_di" bpmnElement="GENERATE_VOUCHER">
         <omgdc:Bounds x="510" y="520" width="120" height="80"/>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="WAIT_GAB_WITHDRAWAL_di" bpmnElement="WAIT_GAB_WITHDRAWAL">
+      <bpmndi:BPMNShape id="CONFIRM_GAB_WITHDRAWAL_di" bpmnElement="CONFIRM_GAB_WITHDRAWAL">
         <omgdc:Bounds x="660" y="520" width="120" height="80"/>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="FULFILL_AGENCY_di" bpmnElement="FULFILL_AGENCY">
+      <bpmndi:BPMNShape id="CONFIRM_AGENCY_HANDOFF_di" bpmnElement="CONFIRM_AGENCY_HANDOFF">
         <omgdc:Bounds x="510" y="640" width="120" height="80"/>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="NOTIFY_di" bpmnElement="NOTIFY">

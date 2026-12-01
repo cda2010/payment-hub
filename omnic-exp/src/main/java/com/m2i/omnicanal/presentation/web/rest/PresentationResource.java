@@ -62,6 +62,8 @@ import com.m2i.omnicanal.presentation.service.impl.TransactionExService;
 import com.m2i.omnicanal.presentation.service.kafka.MessageProducer;
 import com.m2i.omnicanal.presentation.service.util.Util;
 import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
@@ -397,7 +399,6 @@ public class PresentationResource {
                 Set<ParametreUtilisateur> paramUserInterface = interfaceUt.getConstitues();
 
                 List<ParametreMethod> result = paramMethode.findByMethode(methode.getId());
-                String urlComplement = getuLRParametres(result); // on constitue l'url pour l'appel
                 List<ParametreUtilisateur> parametreUser = getUserParametre(otrParametre, null); // on recupère les paramètres utilisateur
 
                 Set<ParametreUtilisateur> paramReturnedUserInterface = presentationDetailService.getParametresInterfaceValue(parametreUser, paramUserInterface);
@@ -405,6 +406,7 @@ public class PresentationResource {
                 List<ParametreUtilisateur> listParametreUser = new ArrayList<>(paramReturnedUserInterface);
                 //    private Set<ParametreUtilisateur> getParametresInterfaceValue(List<ParametreUtilisateur> listparamUser,   Set<ParametreUtilisateur>  paramUserInterface)
                 mapParametre = getParametres(listParametreUser, result);
+                String urlComplement = getuLRParametres(result, mapParametre);
                 if (methode.getApi().isUseSsl() == true) {
                     shttp = "https";
                 } else {
@@ -519,7 +521,7 @@ public class PresentationResource {
             List<ParametreMethod> result = paramMethode.findByMethode(methode.getId());
             List<ParametreUtilisateur> paramUser = new ArrayList<ParametreUtilisateur>(paramReturnedUserInterface);
             mapParametre = getParametres(paramUser, result);
-            String urlComplement = getuLRParametres(result); // on constitue l'url pour l'appel
+            String urlComplement = getuLRParametres(result, mapParametre);
             try {
                 switch (methode.getApi().getType()) {
                     case REST:
@@ -583,8 +585,8 @@ public class PresentationResource {
 
                 tempsFin = System.currentTimeMillis();
                 duree = tempsFin - tempsDebut;
-                String codeReponse = String.valueOf(resultat.getErrCode());
-                operationService.enregistreHistoriqueAppel(api, methode, codeReponse, resultat.getMsg(), duree);
+                // String codeReponse = String.valueOf(resultat.getErrCode());
+                // operationService.enregistreHistoriqueAppel(api, methode, codeReponse, resultat.getMsg(), duree);
 
             }
         }
@@ -636,9 +638,9 @@ public class PresentationResource {
                     case REST:
                         ConcurrentHashMap<String, Object> mapParametre;
                         List<ParametreMethod> result = paramMethode.findByMethode(methode.getId());
-                        String urlComplement = getuLRParametres(result); // on constitue l'url pour l'appel
-                        List<ParametreUtilisateur> parametreUser = getUserParametre(otrParametre, null); // on recupère les paramètres utilisateur
+                        List<ParametreUtilisateur> parametreUser = getUserParametre(otrParametre, null);
                         mapParametre = getParametres(parametreUser, result);
+                        String urlComplement = getuLRParametres(result, mapParametre);
                         if (methode.getApi().isUseSsl() == true) {
                             shttp = "https";
                         } else {
@@ -692,8 +694,8 @@ public class PresentationResource {
             } finally {
                 tempsFin = System.currentTimeMillis();
                 duree = tempsFin - tempsDebut;
-                String codeReponse = String.valueOf(resultat.getErrCode());
-                operationService.enregistreHistoriqueAppel(api, methode, codeReponse, resultat.getMsg(), duree);
+                // String codeReponse = String.valueOf(resultat.getErrCode());
+                // operationService.enregistreHistoriqueAppel(api, methode, codeReponse, resultat.getMsg(), duree);
             }
 
         }
@@ -736,9 +738,9 @@ public class PresentationResource {
                     ConcurrentHashMap<String, Object> mapParametre;
 
                     List<ParametreMethod> result = paramMethode.findByMethode(methode.getId());
-                    String urlComplement = getuLRParametres(result); // on constitue l'url pour l'appel
-                    List<ParametreUtilisateur> parametreUser = getUserParametre(otrParametre, null); // on recupère les paramètres utilisateur
+                    List<ParametreUtilisateur> parametreUser = getUserParametre(otrParametre, null);
                     mapParametre = getParametres(parametreUser, result);
+                    String urlComplement = getuLRParametres(result, mapParametre);
                     if (methode.getApi().isUseSsl() == true) {
                         shttp = "https";
                     } else {
@@ -801,28 +803,27 @@ public class PresentationResource {
         return listparamUser;
     }
 
-    private String getuLRParametres(List<ParametreMethod> listparamethode) {
-        ParametreMethod elementParam = null;
-        int i = 1;
-        String url = "?";
-        String separateur = "&";
-        String urlInterm;
-        Iterator itParam = listparamethode.iterator();
-        while (itParam.hasNext()) {
-            elementParam = (ParametreMethod) itParam.next();
-            if (elementParam.getNomExterne() != null) {
-                if (i < listparamethode.size()) {
-                    urlInterm = elementParam.getNomExterne() + "=" + "{" + elementParam.getNomExterne() + "}" + separateur;
-                } else {
-                    urlInterm = elementParam.getNomExterne() + "=" + "{" + elementParam.getNomExterne() + "}";
-                }
-                url = url + urlInterm;
-                i = i + 1;
-            }
-
+    private String getuLRParametres(List<ParametreMethod> listparamethode, Map<String, ?> presents) {
+        if (presents == null || presents.isEmpty()) {
+            return "";
         }
-
-        return url;
+        StringBuilder url = new StringBuilder();
+        for (ParametreMethod elementParam : listparamethode) {
+            String nom = elementParam.getNomExterne();
+            if (nom == null || !presents.containsKey(nom) || presents.get(nom) == null) {
+                continue;
+            }
+            if (url.isEmpty()) {
+                url.append('?');
+            } else {
+                url.append('&');
+            }
+            // Valeurs déjà résolues : pas de {nom}, RestClient les reprendrait comme variables.
+            url.append(URLEncoder.encode(nom, StandardCharsets.UTF_8));
+            url.append('=');
+            url.append(URLEncoder.encode(String.valueOf(presents.get(nom)), StandardCharsets.UTF_8));
+        }
+        return url.toString();
     }
 
     private ConcurrentHashMap<String, Object> getParametres(List<ParametreUtilisateur> listparam, List<ParametreMethod> listparamethode) {
@@ -914,10 +915,10 @@ public class PresentationResource {
 
     }
 
-    private String getOperationId(Operation op) throws JAXBException {
+    private String getOperationId(String codeOperation, java.time.ZonedDateTime dateOperation) throws JAXBException {
         OperationID operationID = new OperationID();
-        operationID.setCodeOperation(op.getCodeOperation());
-        operationID.setDateOperation(op.getDateOperation().format(DateTimeFormatter.ISO_DATE_TIME));
+        operationID.setCodeOperation(codeOperation);
+        operationID.setDateOperation(dateOperation.format(DateTimeFormatter.ISO_DATE_TIME));
         String str = (String) Util.marshall(operationID, String.class);
         return str;
     }
@@ -968,7 +969,7 @@ public class PresentationResource {
         String codeUo = paramDto.getCodeUniteOrganisation();
         typeService = typeServiceService.findByCodeTypeService(codeService);
 
-        log.info("LES PARAMETRES D'ENTREE AU NIVEAU DE LA COUCHE PRESENTATION");
+        log.debug("LES PARAMETRES D'ENTREE AU NIVEAU DE LA COUCHE PRESENTATION");
         String canal = paramDto.getCanal();
 
         for (ParametreUser par : paramDto.getParam()) {
@@ -979,7 +980,7 @@ public class PresentationResource {
             /**
              * Recherche l'interface utilisateur concerné par le type service **
              */
-            log.info("Variable================= {}", par.getCodeParametre() + ":" + par.getValeur());
+            log.debug("Variable {}={}", par.getCodeParametre(), par.getValeur());
             param.setInterfaceUtilisateur(par.getInterfaceUtilisateur());
             param.setParametreApi(apiUtil);
             listparamUser.add(param);
@@ -1043,33 +1044,35 @@ public class PresentationResource {
         }
 
         ReponseOperation mesRetour = new ReponseOperation();
-        Integer nombreNotOk;
-        Integer nombreExecute;
-
-        Oper op = operationService.findOne(trans.getId());
+        OperationService.ResumeOperation resume = trans.getId() == null
+                ? presentationService.resume(trans.getReferenceEx())
+                : operationService.lireCloture(trans.getId());
         List<RetourMessage> listExternalInfos = new ArrayList();
         ExternalInfos externalInfos = new ExternalInfos();
-        nombreNotOk = ligneOperationRepository.findLigneNotOk(op.getId());
-        nombreExecute = ligneOperationRepository.findLigneExecute(op.getId());
-        renseignerRetour(mesRetour, listMessageTransaction, listExternalInfos, op, paramDto.getReferenceExterne(), nombreExecute, nombreNotOk);
+        int nombreNotOk = 0;
+        int nombreExecute = 0;
+        for (ResultMessage ligne : listMessageTransaction) {
+            if (ligne.getErrCode() == 0) {
+                nombreExecute++;
+            } else {
+                nombreNotOk++;
+            }
+        }
+        renseignerRetour(mesRetour, listMessageTransaction, listExternalInfos, resume, paramDto.getReferenceExterne(), nombreExecute, nombreNotOk);
         externalInfos.setListExternalInfos(listExternalInfos);
-        String strExternalInfos = (String) Util.marshall(externalInfos, String.class);
-        op.setReponse(mesRetour.getMsg());
-        op.setCodeMsg(mesRetour.getCodeErr());
-        op.setExternalInfos(strExternalInfos);
-        String str = getOperationId(op);
+        String str = getOperationId(resume.codeOperation(), resume.dateOperation());
 
         mesRetour.setText(str);
         log.info("RESULTAT codeErr={} msg={} statut={}", mesRetour.getCodeErr(), mesRetour.getMsg(), mesRetour.getStatut());
-        operationService.save(op);
+        presentationService.cloturerApres(trans.getId(), trans.getReferenceEx(), mesRetour.getMsg(), mesRetour.getCodeErr(), externalInfos);
 
         return ResponseEntity.ok().body(mesRetour);
 
     }
 
     private void renseignerRetour(ReponseOperation mesRetour, List<ResultMessage> lignes,
-            List<RetourMessage> listExternalInfos, Oper op, String referenceDemande,
-            Integer nombreExecute, Integer nombreNotOk) throws Exception {
+            List<RetourMessage> listExternalInfos, OperationService.ResumeOperation operation, String referenceDemande,
+            int nombreExecute, int nombreNotOk) throws Exception {
         int succesDistants = 0;
         int echecsDistants = 0;
         StringBuilder messages = new StringBuilder();
@@ -1110,8 +1113,8 @@ public class PresentationResource {
                 ? codePartenaire
                 : (ReponseOperation.SUCCES.equals(mesRetour.getStatut()) ? "0" : "-1"));
 
-        int executees = nombreExecute == null ? 0 : nombreExecute;
-        int enEchec = nombreNotOk == null ? 0 : nombreNotOk;
+        int executees = nombreExecute;
+        int enEchec = nombreNotOk;
         if (codePartenaire == null && ReponseOperation.SUCCES.equals(mesRetour.getStatut()) && executees == 0) {
             mesRetour.setCodeErr("-1");
             mesRetour.setStatut(ReponseOperation.ECHEC);
@@ -1122,11 +1125,11 @@ public class PresentationResource {
         }
 
         ReponseOperation.OperationResume resume = new ReponseOperation.OperationResume();
-        resume.setCode(op.getCodeOperation());
-        if (op.getDateOperation() != null) {
-            resume.setDate(op.getDateOperation().format(DateTimeFormatter.ISO_DATE_TIME));
+        resume.setCode(operation.codeOperation());
+        if (operation.dateOperation() != null) {
+            resume.setDate(operation.dateOperation().format(DateTimeFormatter.ISO_DATE_TIME));
         }
-        resume.setReferenceExterne(op.getReference() != null ? op.getReference() : referenceDemande);
+        resume.setReferenceExterne(operation.reference() != null ? operation.reference() : referenceDemande);
         mesRetour.setOperation(resume);
     }
 

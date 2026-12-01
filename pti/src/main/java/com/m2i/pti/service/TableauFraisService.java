@@ -30,6 +30,7 @@ public class TableauFraisService {
     private final TableauFraisMapper tableauFraisMapper;
     private final UniteOrganisationService uniteOrganisationService;
     private final UniteOrganisationRepository uniteOrganisationRepository;
+    private final LectureRegles lectures = new LectureRegles();
     public TableauFraisService(TableauFraisRepository tableauFraisRepository, TableauFraisMapper tableauFraisMapper, UniteOrganisationService uniteOrganisationService, UniteOrganisationRepository uniteOrganisationRepository) {
         this.tableauFraisRepository = tableauFraisRepository;
         this.tableauFraisMapper = tableauFraisMapper;
@@ -61,6 +62,7 @@ public class TableauFraisService {
         TableauFrais tableauFrais = tableauFraisMapper.toEntity(tableauFraisDTO);
         tableauFrais.poidsNum(!poids.equals("") ? Integer.parseInt(poids) : 0);
         tableauFrais = tableauFraisRepository.save(tableauFrais);
+        lectures.vider();
         return tableauFraisMapper.toDto(tableauFrais);
     }
 
@@ -93,16 +95,22 @@ public class TableauFraisService {
      */
     public List<TableauFraisDTO> deduireFrais(Long typeServiceId, Long canalId, Long clientBeneficiaireId, Long clientEmetteurId,
                                               Long uoEmId, Long uoAcqId, Long profilId) {
-        ArrayList<Long> uoEmIds = new ArrayList<>();
-        ArrayList<Long> uoAcqIds = new ArrayList<>();
-        getListUoId(uoEmId, uoEmIds);//Liste des uos de la chaine emetteur
-        getListUoId(uoAcqId, uoAcqIds);//Liste des uos de la chaine acquereur
-        if (uoAcqIds.isEmpty()) uoAcqIds.add(-1L);
-        if (uoEmIds.isEmpty()) uoEmIds.add(-1L);
         log.debug("Parametres");
-        log.debug("TYPESERVICE",typeServiceId);
-        log.debug("PROFIL ID",profilId);
-        return tableauFraisMapper.toDto(tableauFraisRepository.findFraisByMultiParamsWithProfil(typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmIds, uoAcqIds, profilId));
+        log.debug("TYPESERVICE", typeServiceId);
+        log.debug("PROFIL ID", profilId);
+        return lectures.lire(LectureRegles.cle(typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmId, uoAcqId, profilId), () -> {
+            ArrayList<Long> uoEmIds = new ArrayList<>();
+            ArrayList<Long> uoAcqIds = new ArrayList<>();
+            getListUoId(uoEmId, uoEmIds);
+            getListUoId(uoAcqId, uoAcqIds);
+            if (uoAcqIds.isEmpty()) {
+                uoAcqIds.add(-1L);
+            }
+            if (uoEmIds.isEmpty()) {
+                uoEmIds.add(-1L);
+            }
+            return tableauFraisMapper.toDto(tableauFraisRepository.findFraisByMultiParamsWithProfil(typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmIds, uoAcqIds, profilId));
+        });
     }
 
     private void getListUoId(Long uoId, ArrayList<Long> uoEmIds) {
@@ -174,5 +182,6 @@ public class TableauFraisService {
     public void delete(Long id) {
         log.debug("Request to delete TableauFrais : {}", id);
         tableauFraisRepository.deleteById(id);
+        lectures.vider();
     }
 }

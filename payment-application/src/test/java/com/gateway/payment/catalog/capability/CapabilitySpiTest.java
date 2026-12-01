@@ -127,7 +127,8 @@ class CapabilityRegistryTest {
                         support,
                         mock(com.gateway.payment.events.DomainEventPublisher.class),
                         mock(com.gateway.payment.catalog.i18n.CatalogConfigurationLocalizer.class),
-                        mock(com.gateway.payment.payment.application.TemplateMapper.class)),
+                        mock(com.gateway.payment.payment.application.TemplateMapper.class),
+                        Runnable::run),
                 new CalculateFeesCapabilityHandler(support, pricing)
         ));
         assertTrue(registry.has("NOTIFY"));

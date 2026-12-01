@@ -3472,7 +3472,6 @@ public class OperationService {
             bilanOperationService.saveCumulJournalierClient(null, operation.getTypeService().getId(), operation.getCanal().getId(), beneficiaire, null, uoPaysSrc.getId(), operation);
             //  bilanOperationService.saveCumulJournalierClient(null, operation.getTypeService().getId(), operation.getCanal().getId(), beneficiaire, operation.getEmetteur().getId(), uoPaysSrc.getId(), operation);
             stopWatch.stop();
-            System.out.println(stopWatch.prettyPrint());
             return operation;
         } catch (Exception e) {
             throw new CustomSettlementException("Une erreur est survenue lors de l'opération" + e.getMessage());
@@ -5720,11 +5719,13 @@ public class OperationService {
             taleauCumulConfig = tableauCumulService.findByCriteria(typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, typeRegle, temps, profilId);
             if (!taleauCumulConfig.isEmpty()) {
                 for (TableauCumulDTO t : taleauCumulConfig) {
-                    List<BilanOperation> bilanOperations = new ArrayList();
                     Long typeSerId = null;
                     if (t.getTypeServiceId() != null) {
                         typeSerId = typeServiceId;
                     }
+                    long lignes = 0;
+                    BigDecimal montantTotal = BigDecimal.ZERO;
+                    int nombreTotal = 0;
                     //Calcul du bilan des operations
                     if (temps.equals(Temps.SOLDE)) {
                         if (Util.isBiggerThan(montant, t.getMontant())) {
@@ -5732,17 +5733,21 @@ public class OperationService {
                             return t;
                         }
                     } else if (!temps.equals(Temps.MONTANT_OP)) {
+                        List<Object[]> totaux;
                         if (t.getOrganisationAcqId() == null && t.getOrganisationEmId() == null) {
-                            bilanOperations = bilanOperationRepository.findByMultiParamsAndActeurBetweenDateDebutAndDateFinAll(acteurId, typeSerId, canalId, clientBeneficiaireId, null, null, dates.get(0), dates.get(1));
+                            totaux = bilanOperationRepository.sommerPeriodeSansOrganisation(acteurId, typeSerId, canalId, clientBeneficiaireId, null, null, dates.get(0), dates.get(1));
                         } else {
-                            bilanOperations = bilanOperationRepository.findByMultiParamsAndActeurBetweenDateDebutAndDateFin(acteurId, typeSerId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, dates.get(0), dates.get(1));
+                            totaux = bilanOperationRepository.sommerPeriode(acteurId, typeSerId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, dates.get(0), dates.get(1));
                         }
-
+                        if (totaux != null && !totaux.isEmpty() && totaux.get(0) != null) {
+                            Object[] ligne = totaux.get(0);
+                            lignes = ((Number) ligne[0]).longValue();
+                            montantTotal = new BigDecimal(ligne[1].toString());
+                            nombreTotal = ((Number) ligne[2]).intValue();
+                        }
                     }
 
-                    if (!bilanOperations.isEmpty()) {
-                        BigDecimal montantTotal = BigDecimal.valueOf(bilanOperations.stream().mapToDouble(b -> b.getMontant().doubleValue()).sum());
-                        Integer nombreTotal = bilanOperations.stream().mapToInt(b -> b.getNombre().intValue()).sum();
+                    if (lignes > 0) {
                         if (Util.isBiggerThan(montantTotal.add(Util.getZeroIfNull(montant)), t.getMontant())) {
 
                             t.setMessage(messageMontant);

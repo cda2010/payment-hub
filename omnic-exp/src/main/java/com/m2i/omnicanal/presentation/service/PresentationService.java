@@ -12,6 +12,7 @@ import com.m2i.omnicanal.model.LigneSchemaEcriture;
 import com.m2i.omnicanal.model.ParametreUtilisateur;
 import com.m2i.omnicanal.model.Transaction;
 import com.m2i.omnicanal.model.TypeService;
+import com.m2i.omnicanal.presentation.domain.ExternalInfos;
 import com.m2i.omnicanal.outils.restclient.model.ResultMessage;
 
 import java.util.LinkedHashMap;
@@ -37,4 +38,7 @@ public interface PresentationService {
       boolean rechercheSucess (JsonElement jsonElement,List<String> list );
     public  Set<LigneSchemaEcriture>   findSchema(TypeService tpService, FournisseurService fournisseurServiceSource, FournisseurService fournisseurServiceDest);
      public Transaction findTransaction(  String codeUo,TypeService typeService,List<ParametreUtilisateur>  listparamUser, String reference,String canal);
+     OperationService.ResumeOperation resume(String reference);
+     void archiver(String reference, String message, String code, ExternalInfos external);
+     void cloturerApres(Long id, String reference, String message, String code, ExternalInfos external);
 }

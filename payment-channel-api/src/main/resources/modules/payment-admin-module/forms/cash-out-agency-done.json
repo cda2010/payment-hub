@@ -1,0 +1,36 @@
+{
+  "formio": {
+    "display": "form",
+    "components": [
+      {
+        "type": "htmlelement",
+        "key": "recap",
+        "tag": "p",
+        "content": "Confirmez la remise du cash au guichet."
+      },
+      {
+        "type": "checkbox",
+        "key": "confirmAgencyHandoff",
+        "label": "Le cash a été remis au guichet",
+        "input": true,
+        "defaultValue": false,
+        "validate": { "required": true }
+      },
+      {
+        "type": "button",
+        "key": "submit",
+        "label": "Submit",
+        "input": true,
+        "hidden": true
+      }
+    ]
+  },
+  "i18n": {
+    "fr": {
+      "Le cash a été remis au guichet": "Le cash a été remis au guichet"
+    },
+    "en": {
+      "Le cash a été remis au guichet": "Cash was handed over at the branch"
+    }
+  }
+}

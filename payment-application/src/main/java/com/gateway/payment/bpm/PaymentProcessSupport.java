@@ -1,10 +1,14 @@
 package com.gateway.payment.bpm;
 
+import com.gateway.payment.catalog.bpmn.BpmnStepAttributes;
 import com.gateway.payment.common.exception.BusinessException;
+import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.engine.HistoryService;
+import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.engine.history.HistoricProcessInstance;
+import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.task.api.Task;
 import org.slf4j.Logger;
@@ -28,19 +32,23 @@ public class PaymentProcessSupport {
     public static final String VAR_BPM_PROCESS_KEY = "bpmProcessKey";
     public static final String VAR_PROVIDER_CODE = "providerCode";
     public static final String VAR_PROCESS_INSTANCE_ID = "processInstanceId";
+    public static final String READY_TO_TRANSFER = "READY_TO_TRANSFER";
 
     private final RuntimeService runtimeService;
     private final HistoryService historyService;
     private final TaskService taskService;
+    private final RepositoryService repositoryService;
 
     public PaymentProcessSupport(
             RuntimeService runtimeService,
             HistoryService historyService,
-            TaskService taskService
+            TaskService taskService,
+            RepositoryService repositoryService
     ) {
         this.runtimeService = runtimeService;
         this.historyService = historyService;
         this.taskService = taskService;
+        this.repositoryService = repositoryService;
     }
 
     public ProcessInstance start(String processKey, String paymentId, Map<String, Object> variables) {
@@ -94,6 +102,49 @@ public class PaymentProcessSupport {
 
     public boolean isAlive(String paymentId) {
         return findInstance(paymentId) != null;
+    }
+
+    public String findActivityExecutionId(String paymentId, String activityId) {
+        ProcessInstance instance = findInstance(paymentId);
+        if (instance == null || !StringUtils.hasText(activityId)) {
+            return null;
+        }
+        List<Execution> waiting = runtimeService.createExecutionQuery()
+                .processInstanceId(instance.getId())
+                .activityId(activityId)
+                .list();
+        if (waiting.isEmpty()) {
+            return null;
+        }
+        return waiting.get(0).getId();
+    }
+
+    /**
+     * Attributs {@code pay:*} de l'activité en cours de définition, pour l'instance de ce paiement.
+     */
+    public BpmnStepAttributes activityAttributes(String paymentId, String activityId) {
+        ProcessInstance instance = findInstance(paymentId);
+        if (instance == null || !StringUtils.hasText(activityId)) {
+            return BpmnStepAttributes.EMPTY;
+        }
+        BpmnModel model = repositoryService.getBpmnModel(instance.getProcessDefinitionId());
+        if (model == null) {
+            return BpmnStepAttributes.EMPTY;
+        }
+        return BpmnStepAttributes.of(model.getFlowElement(activityId));
+    }
+
+    public Map<String, Object> processVariables(String paymentId) {
+        ProcessInstance instance = findInstance(paymentId);
+        if (instance == null) {
+            return Map.of();
+        }
+        Map<String, Object> variables = runtimeService.getVariables(instance.getId());
+        return variables != null ? variables : Map.of();
+    }
+
+    public void trigger(String executionId) {
+        runtimeService.trigger(executionId);
     }
 
     /**

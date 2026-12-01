@@ -5,10 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gateway.payment.bc.CommissionBcClient;
 import com.gateway.payment.bc.RulesBcClient;
 import com.gateway.payment.payment.domain.PaymentTransaction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Post-traitement terminal : confirm/release quotas rules, accrual commission.
@@ -16,26 +22,61 @@ import java.util.Map;
 @Service
 public class PaymentSettlementService {
 
+    private static final Logger log = LoggerFactory.getLogger(PaymentSettlementService.class);
+
     private final RulesBcClient rules;
     private final CommissionBcClient commission;
     private final ObjectMapper objectMapper;
+    private final Executor suivi;
 
+    @Autowired
     public PaymentSettlementService(
             RulesBcClient rules,
             CommissionBcClient commission,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Qualifier("paymentFollowUpExecutor") Executor suivi
     ) {
         this.rules = rules;
         this.commission = commission;
         this.objectMapper = objectMapper;
+        this.suivi = suivi;
+    }
+
+    PaymentSettlementService(RulesBcClient rules, CommissionBcClient commission, ObjectMapper objectMapper) {
+        this(rules, commission, objectMapper, Runnable::run);
     }
 
     public void onSuccess(PaymentTransaction tx) {
         if (tx == null) {
             return;
         }
-        confirmRules(tx);
-        accrueCommission(tx);
+        PaymentTransaction copie = copie(tx);
+        try {
+            suivi.execute(() -> appliquer(copie));
+        } catch (RejectedExecutionException rejet) {
+            log.warn("suivi du paiement {} non remis : {}", copie.getPaymentId(), rejet.toString());
+        }
+    }
+
+    private void appliquer(PaymentTransaction tx) {
+        try {
+            confirmRules(tx);
+            accrueCommission(tx);
+        } catch (RuntimeException erreur) {
+            log.warn("suivi du paiement {} : {}", tx.getPaymentId(), erreur.toString());
+        }
+    }
+
+    private static PaymentTransaction copie(PaymentTransaction tx) {
+        return PaymentTransaction.builder()
+                .paymentId(tx.getPaymentId())
+                .tenantId(tx.getTenantId())
+                .providerCode(tx.getProviderCode())
+                .serviceType(tx.getServiceType())
+                .amount(tx.getAmount())
+                .currency(tx.getCurrency())
+                .contextJson(tx.getContextJson())
+                .build();
     }
 
     public void onFailure(PaymentTransaction tx) {

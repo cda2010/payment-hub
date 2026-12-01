@@ -13,6 +13,10 @@
 # http://docs.spring.io/spring-boot/docs/current/reference/html/common-application-properties.html
 # ===================================================================
 
+logging:
+    level:
+        com.m2i.pti: WARN
+
 spring:
     main:
         allow-bean-definition-overriding: true
@@ -126,9 +130,9 @@ spring:
                 prepStmtCacheSize: 250
                 prepStmtCacheSqlLimit: 2048
                 useServerPrepStmts: true
-            maximumPoolSize: 10
+            maximumPoolSize: 160
             maxLifetime: 60000
-            minimumIdle: 0
+            minimumIdle: 32
             IdleTimeout: 35000
             connectionTimeout: 60000
     jpa:
@@ -194,6 +198,10 @@ biller:
           path: /migrate_2210/new_migration/
 server:
     port: 9002
+    undertow:
+        threads:
+            io: 8
+            worker: 256
 
 operation:
   cache:
@@ -219,6 +227,10 @@ replica:
           username: postgres
           password: root
 jhipster:
+    async:
+        core-pool-size: 4
+        max-pool-size: 16
+        queue-capacity: 20000
     http:
         version: V_1_1 # To use HTTP/2 you will need SSL support (see above the "server.ssl" configuration)
     cache: # Cache configuration

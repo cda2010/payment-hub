@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,4 +19,9 @@ public interface DomainOutboxRepository extends JpaRepository<DomainOutbox, UUID
             order by o.createdAt asc
             """)
     List<DomainOutbox> findDue(OutboxStatus status, Instant now, Pageable pageable);
+
+    boolean existsByAggregateIdAndEventTypeAndStatusIn(
+            String aggregateId, String eventType, Collection<OutboxStatus> statuses);
+
+    List<DomainOutbox> findByEventTypeAndStatus(String eventType, OutboxStatus status, Pageable pageable);
 }

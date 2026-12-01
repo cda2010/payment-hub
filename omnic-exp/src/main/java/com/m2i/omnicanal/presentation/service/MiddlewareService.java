@@ -23,7 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StopWatch;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -43,6 +42,8 @@ public class MiddlewareService {
     private final ApiCircuitBreaker apiCircuit;
     private final PartnerHttpClient partnerHttp;
     private final PartnerExecutionService partnerExecution;
+    private final ConcurrentHashMap<Long, MethodeCache> methodes = new ConcurrentHashMap<>();
+    private static final long METHODE_TTL_MS = 60_000;
 
     public MiddlewareService(TokenCacheService tokenCacheService, ParametreMethodeService paramMethode,
             OperationService operationService, MethodeRepository methodeRepository, ApiCircuitBreaker apiCircuit,
@@ -70,12 +71,25 @@ public class MiddlewareService {
     public ResultMessage execute(LigneTransactionDTO lg) {
         StopWatch stopWatch = new StopWatch("Measure Midlleware");
         long tempsDebut = System.currentTimeMillis();
-        log.info("EXECUTION MIDDLEWARE");
+        log.debug("EXECUTION MIDDLEWARE");
         ResultMessage resultat = null;
         Api api = null;
-        MethodeFonction methode = methodeRepository.findOne(lg.getLigneTransaction().getMethodeApi().getId());
+        MethodeFonction methode = methodeDe(lg.getLigneTransaction().getMethodeApi().getId());
         if (methode != null && methode.getApi() != null) {
             api = methode.getApi();
+            Map<String, String> raw = new HashMap<>();
+            if (lg.getLigneTransaction().getParametreService() != null) {
+                for (Parametre parametre : lg.getLigneTransaction().getParametreService()) {
+                    if (parametre.getCodeParametre() != null && parametre.getValeur() != null) {
+                        raw.put(parametre.getCodeParametre(), parametre.getValeur());
+                    }
+                }
+            }
+            String codeMethode = methode.getTypeMethode() == null ? methode.getNomMethode() : methode.getTypeMethode().toString();
+            ResultMessage deja = partnerExecution.rejeuMemoire(api, codeMethode, raw);
+            if (deja != null) {
+                return deja;
+            }
             ApiCircuitBreaker.Guard circuit = ApiCircuitBreaker.Guard.passthrough();
             try {
                 switch (methode.getApi().getType()) {
@@ -100,15 +114,6 @@ public class MiddlewareService {
                             if (lg.getTerminal() != null) {
                                 headers.put("X-AppID", lg.getTerminal());
                             }
-                            Map<String, String> raw = new HashMap<>();
-                            if (lg.getLigneTransaction().getParametreService() != null) {
-                                for (Parametre parametre : lg.getLigneTransaction().getParametreService()) {
-                                    if (parametre.getCodeParametre() != null && parametre.getValeur() != null) {
-                                        raw.put(parametre.getCodeParametre(), parametre.getValeur());
-                                    }
-                                }
-                            }
-                            String codeMethode = methode.getTypeMethode() == null ? methode.getNomMethode() : methode.getTypeMethode().toString();
                             switch (methode.getApi().getTypeAutorization()) {
                                 case OAUTH2:
                                     AuthTokenInfo tokenInfo = tokenCacheService.tokenCache(methode.getApi());
@@ -129,7 +134,6 @@ public class MiddlewareService {
                                     break;
                             }
                             stopWatch.stop();
-                            circuit.record(resultat);
                         } else {
                             resultat = apiCircuit.unavailable(
                                     methode.getTypeReponse() != null ? methode.getTypeReponse().toString() : null,
@@ -163,9 +167,8 @@ public class MiddlewareService {
      * Succès local, même condition que l'ancien POST /api/dummy :
      * ligne non immédiate, ou ligne immédiate sans paramètres à envoyer.
      */
-    @Transactional(readOnly = true)
     public ResultMessage dummy(LigneTransactionDTO lg) {
-        MethodeFonction methode = methodeRepository.findOne(lg.getLigneTransaction().getMethodeApi().getId());
+        MethodeFonction methode = methodeDe(lg.getLigneTransaction().getMethodeApi().getId());
         try {
             Message msg = new Message();
             msg.setCodeErr("0");
@@ -179,13 +182,62 @@ public class MiddlewareService {
         }
     }
 
+    private MethodeFonction methodeDe(Long id) {
+        if (id == null) {
+            return null;
+        }
+        long maintenant = System.currentTimeMillis();
+        MethodeCache connu = methodes.get(id);
+        if (connu != null && connu.until > maintenant) {
+            return connu.methode;
+        }
+        MethodeFonction chargee = methodeRepository.chargerPourAppel(id);
+        if (chargee == null) {
+            return null;
+        }
+        preparer(chargee);
+        methodes.put(id, new MethodeCache(chargee, maintenant + METHODE_TTL_MS));
+        return chargee;
+    }
+
+    /** Les associations lues pendant l'appel sont chargées avant la mise en cache. */
+    private static void preparer(MethodeFonction methode) {
+        Api api = methode.getApi();
+        methode.getNomMethode();
+        methode.getTypeAppel();
+        methode.getTypeReponse();
+        methode.getTypeMethode();
+        if (api == null) {
+            return;
+        }
+        api.getType();
+        api.getHost();
+        api.getPort();
+        api.getCodeApi();
+        api.getNomApi();
+        api.isUseSsl();
+        api.getUseProxy();
+        api.getTypeAutorization();
+        api.getLogin();
+        api.getPassWord();
+        api.getGrantType();
+        api.getClientId();
+        api.getClientSercret();
+        if (api.getFournisseurService() != null) {
+            api.getFournisseurService().getCodeFse();
+        }
+    }
+
+    private record MethodeCache(MethodeFonction methode, long until) {
+    }
+
     private void enregistrerHistorique(Api api, MethodeFonction methode, ResultMessage resultat, long tempsDebut) {
         if (resultat == null) {
             return;
         }
         try {
-            long duree = System.currentTimeMillis() - tempsDebut;
-            operationService.enregistreHistoriqueAppel(api, methode, String.valueOf(resultat.getErrCode()), resultat.getMsg(), duree);
+            // long duree = System.currentTimeMillis() - tempsDebut;
+            // operationService.enregistreHistoriqueAppel(api, methode, String.valueOf(resultat.getErrCode()), resultat.getMsg(), duree);
         } catch (Exception e) {
             log.error("Historique d'appel non enregistré", e);
         }
@@ -197,7 +249,7 @@ public class MiddlewareService {
             String valeur = rechercheParamMethode(listparam, elementParam.getCodeParametre());
             if (valeur != null) {
                 mapParametre.put(elementParam.getNomExterne(), valeur);
-                log.info("Variable================= {}", elementParam.getNomExterne() + ":" + valeur);
+                log.debug("Variable {}={}", elementParam.getNomExterne(), valeur);
             }
         }
         return mapParametre;

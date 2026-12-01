@@ -106,6 +106,8 @@ public class PaymentEngine {
             com.gateway.payment.spend.SpendRecorder> spendRecorder;
     private final HistoryLabelFormatter historyLabelFormatter;
     private final com.gateway.payment.catalog.i18n.CatalogConfigurationLocalizer configurationLocalizer;
+    private final org.springframework.beans.factory.ObjectProvider<PaymentEngine> self;
+    private final com.gateway.payment.bpm.ReadyTransferCoordinator readyTransfer;
 
     public PaymentEngine(
             PaymentTransactionRepository transactionRepository,
@@ -137,7 +139,9 @@ public class PaymentEngine {
                     com.gateway.payment.spend.SpendRecorder> spendRecorder,
             HistoryLabelFormatter historyLabelFormatter,
             com.gateway.payment.catalog.i18n.CatalogConfigurationLocalizer configurationLocalizer,
-            RuntimeProviderResolver runtimeProviders
+            RuntimeProviderResolver runtimeProviders,
+            org.springframework.beans.factory.ObjectProvider<PaymentEngine> self,
+            com.gateway.payment.bpm.ReadyTransferCoordinator readyTransfer
     ) {
         this.transactionRepository = transactionRepository;
         this.eventRepository = eventRepository;
@@ -166,6 +170,8 @@ public class PaymentEngine {
         this.spendRecorder = spendRecorder;
         this.historyLabelFormatter = historyLabelFormatter;
         this.configurationLocalizer = configurationLocalizer;
+        this.self = self;
+        this.readyTransfer = readyTransfer;
     }
 
     @Transactional
@@ -652,8 +658,18 @@ public class PaymentEngine {
                 customerReference, merchantReference, phoneNumber, data, idempotencyKey);
     }
 
-    @Transactional
     public PaymentResponse submitAction(String paymentId, String action, Map<String, Object> data) {
+        PaymentEngine engine = self.getObject();
+        PaymentResponse response = engine.submitActionTransactional(paymentId, action, data);
+        if (!awaitsAsyncContinuation(action) || response.getStatus() == PaymentStatus.WAITING_CALLBACK) {
+            return response;
+        }
+        readyTransfer.perform(paymentId);
+        return engine.awaitStable(paymentId);
+    }
+
+    @Transactional
+    public PaymentResponse submitActionTransactional(String paymentId, String action, Map<String, Object> data) {
         PaymentTransaction tx = loadAccessible(paymentId);
         assertNotTerminal(tx);
         MDC.put("paymentId", paymentId);
@@ -681,12 +697,20 @@ public class PaymentEngine {
         if (useFlowable(flow)) {
             return switch (action) {
                 case "SUBMIT_FORM" -> {
-                    flowablePaymentRuntime.submitForm(tx, flow, data != null ? data : Map.of());
+                    boolean parked = flowablePaymentRuntime.submitForm(tx, flow, data != null ? data : Map.of());
+                    if (parked) {
+                        readyTransfer.order(tx);
+                        yield toResponse(tx, resolveNextAction(tx));
+                    }
                     PaymentTransaction refreshed = transactionRepository.findByPaymentId(paymentId).orElse(tx);
                     yield toResponse(refreshed, resolveNextAction(refreshed));
                 }
                 case "SUBMIT_OTP" -> {
-                    flowablePaymentRuntime.submitOtp(tx, flow, data != null ? data : Map.of());
+                    boolean parked = flowablePaymentRuntime.submitOtp(tx, flow, data != null ? data : Map.of());
+                    if (parked) {
+                        readyTransfer.order(tx);
+                        yield toResponse(tx, resolveNextAction(tx));
+                    }
                     PaymentTransaction refreshed = transactionRepository.findByPaymentId(paymentId).orElse(tx);
                     yield toResponse(refreshed, resolveNextAction(refreshed));
                 }
@@ -696,7 +720,11 @@ public class PaymentEngine {
                             ? String.valueOf(data.get("approvalComment"))
                             : (data != null && data.get("comment") != null ? String.valueOf(data.get("comment")) : null);
                     String actor = currentUsername();
-                    flowablePaymentRuntime.submitApproval(tx, approved, comment, actor);
+                    boolean parked = flowablePaymentRuntime.submitApproval(tx, approved, comment, actor);
+                    if (parked) {
+                        readyTransfer.order(tx);
+                        yield toResponse(tx, resolveNextAction(tx));
+                    }
                     PaymentTransaction refreshed = transactionRepository.findByPaymentId(paymentId).orElse(tx);
                     yield toResponse(refreshed, resolveNextAction(refreshed));
                 }
@@ -1637,6 +1665,58 @@ public class PaymentEngine {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static boolean awaitsAsyncContinuation(String action) {
+        return "SUBMIT_FORM".equals(action) || "SUBMIT_OTP".equals(action)
+                || "APPROVE".equals(action) || "REJECT".equals(action);
+    }
+
+    /**
+     * Attend la fin des étapes asynchrones sans garder de transaction.
+     * Répond dès qu'un utilisateur doit agir, ou que le paiement est final.
+     */
+    public PaymentResponse awaitStable(String paymentId) {
+        long deadline = System.nanoTime() + 8_000_000_000L;
+        while (true) {
+            PaymentResponse stable = self.getObject().stableConfirmation(paymentId);
+            if (stable != null) {
+                return stable;
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new BusinessException(
+                        "CONFIRMATION_TIMEOUT",
+                        "La confirmation n'a pas abouti à temps");
+            }
+            try {
+                Thread.sleep(15);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException("CONFIRMATION_INTERRUPTED", "Confirmation interrompue");
+            }
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public PaymentResponse stableConfirmation(String paymentId) {
+        PaymentTransaction tx = transactionRepository.findByPaymentId(paymentId)
+                .orElseThrow(() -> new BusinessException("PAYMENT_NOT_FOUND", "Paiement introuvable"));
+        if (tx.getStatus() == PaymentStatus.WAITING_CALLBACK || isTerminal(tx.getStatus())) {
+            return toResponse(tx, resolveNextAction(tx));
+        }
+        if (waitsForUser(tx.getStatus()) && flowablePaymentRuntime.parkedForUser(paymentId)) {
+            return toResponse(tx, resolveNextAction(tx));
+        }
+        return null;
+    }
+
+    private static boolean waitsForUser(PaymentStatus status) {
+        return status == PaymentStatus.AWAITING_USER_INPUT
+                || status == PaymentStatus.WAITING_APPROVAL
+                || status == PaymentStatus.RETURNED_FOR_CORRECTION
+                || status == PaymentStatus.OTP_REQUIRED
+                || status == PaymentStatus.REDIRECT_REQUIRED
+                || status == PaymentStatus.WAITING_CALLBACK;
     }
 
     private boolean isTerminal(PaymentStatus status) {

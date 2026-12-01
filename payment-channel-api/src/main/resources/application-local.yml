@@ -21,13 +21,36 @@ gateway:
     # configs webhook NONE historiques en local
     inbound-require-auth: false
     kafka-enabled: false
+    poll-delay-ms: 1000
   performance:
     redis-enabled: true
     parallel-legs: true
     async-audit: true
     virtual-threads: true
 flowable:
-  async-executor-activate: false
+  async-executor-activate: true
+  async-history-executor-activate: false
+  task-invoker:
+    core-pool-size: 128
+    max-pool-size: 128
+    queue-size: 4000
+  process:
+    async:
+      executor:
+        max-async-jobs-due-per-acquisition: 256
+        default-async-job-acquire-wait-time: 10ms
+        global-acquire-lock-enabled: false
+  datasource:
+    url: jdbc:postgresql://localhost:5432/flowable
+    username: gateway
+    password: gateway
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 32
+      minimum-idle: 4
+      connection-timeout: 10000
+      max-lifetime: 1800000
+      pool-name: flowable-pool
 
 spring:
   datasource:
@@ -35,6 +58,12 @@ spring:
     username: gateway
     password: gateway
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 160
+      minimum-idle: 32
+      connection-timeout: 10000
+      max-lifetime: 1800000
+      pool-name: payment-gateway-pool
   jpa:
     hibernate:
       ddl-auto: validate

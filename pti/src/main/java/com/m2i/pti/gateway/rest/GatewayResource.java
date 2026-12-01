@@ -32,6 +32,10 @@ import com.m2i.pti.service.ApiService;
 import com.m2i.pti.service.BilanOperationService;
 import com.m2i.pti.service.CanalService;
 import com.m2i.pti.service.CompteService;
+import com.m2i.pti.service.LedgerAccountAdmission;
+import com.m2i.pti.service.LedgerOperationRecorder;
+import com.m2i.pti.service.LedgerProjectionService;
+import com.m2i.pti.service.LedgerTransferException;
 import com.m2i.pti.service.TransactionComptePtiService;
 import com.m2i.pti.service.TypeServiceService;
 import com.m2i.pti.service.UniteOrganisationService;
@@ -93,8 +97,11 @@ public class GatewayResource {
     BilanOperationService bilanOperationService;
     TypeServiceService typeServiceService;
     CanalService canalService;
+    private final LedgerProjectionService ledgerProjectionService;
+    private final LedgerOperationRecorder ledgerOperationRecorder;
+    private final LedgerAccountAdmission ledgerAccountAdmission;
 
-    public GatewayResource(CanalService canalService, TypeServiceService typeServiceService, BilanOperationService bilanOperationService, UniteOrganisationService uniteOrganisationService, UniteOrganisationRepository uniteOrganisationRepository, EvenementOperationRepository evenementOperationRepository, EtiquetteCompteRepository etiquetteCompteRepository, FactureRepository factureRepository, OperationRepository operationRepository, MobileService mobileService, ApiService apiService, CompteService compteService, TransactionComptePtiService transactionComptePtiService) {
+    public GatewayResource(CanalService canalService, TypeServiceService typeServiceService, BilanOperationService bilanOperationService, UniteOrganisationService uniteOrganisationService, UniteOrganisationRepository uniteOrganisationRepository, EvenementOperationRepository evenementOperationRepository, EtiquetteCompteRepository etiquetteCompteRepository, FactureRepository factureRepository, OperationRepository operationRepository, MobileService mobileService, ApiService apiService, CompteService compteService, TransactionComptePtiService transactionComptePtiService, LedgerProjectionService ledgerProjectionService, LedgerOperationRecorder ledgerOperationRecorder, LedgerAccountAdmission ledgerAccountAdmission) {
         this.mobileService = mobileService;
         this.apiService = apiService;
         this.compteService = compteService;
@@ -108,6 +115,9 @@ public class GatewayResource {
         this.bilanOperationService = bilanOperationService;
         this.typeServiceService = typeServiceService;
         this.canalService = canalService;
+        this.ledgerProjectionService = ledgerProjectionService;
+        this.ledgerOperationRecorder = ledgerOperationRecorder;
+        this.ledgerAccountAdmission = ledgerAccountAdmission;
     }
 
     @Secured(AuthoritiesConstants.ADMIN)
@@ -359,52 +369,48 @@ public class GatewayResource {
         return msg;
     }
 
-    private Operation setOperation(Compte cptDebit, Compte cptCredit, String reference, String description, BigDecimal montant) {
-        log.info("FORMATAGE DE L'OPERATION POUR COMPTABILISATION");
-        StopWatch stopWatch = new StopWatch("Measure virement SETOPERATION");
-        if (cptCredit.getEtiquette().equals(EtiquetteCompteCode.CPTETAXE.name())) {
+    private Operation setOperation(CompteService.CompteVirement cptDebit, CompteService.CompteVirement cptCredit, String reference, String description, BigDecimal montant) {
+        if (EtiquetteCompteCode.CPTETAXE.name().equals(cptCredit.etiquette())) {
             description = description + " TAXE";
         }
-        if (cptCredit.getEtiquette().equals(EtiquetteCompteCode.CPTEATTENTECOMM.name())) {
+        if (EtiquetteCompteCode.CPTEATTENTECOMM.name().equals(cptCredit.etiquette())) {
             description = description + " COMMISSION";
         }
         String uuid = UUID.randomUUID().toString().toUpperCase();
-        log.info("GENERATION DU UUID {}", uuid);
-        Personne emeteur = null;
-        Personne beneficiaire;
         Operation oper = new Operation();
         oper.setCodeExterne(reference);
         oper.setMotif(description);
         oper.setDateOperation(ZonedDateTime.now());
         oper.setCodeOperation(uuid);
-        //   oper.setCanal(canal); canal à rechercher;
         oper.setStatut(StatutOperation.PAYE);
         oper.setMontantOp(montant);
-        oper.setCompteSrc(cptDebit);
-        oper.setCompteDest(cptCredit);
         oper.setDescription(description);
-        /*
-        if (cptCredit != null && cptCredit.getEtiquette().equals(EtiquetteCompteCode.CPTECLIENT.name()) && cptCredit.getCompteAutre() != null) {
-            UniteOrganisation UoSource = uniteOrganisationService.findByCodeFseAndSupprimeIsFalse(cptCredit.getCompteAutre().getCodeFse());
-            beneficiaire = cptCredit.getClient().getPersonne();
-            //   String codePv  mobileService.getCodePointVente(cptCredit.getCompteAutre().getCodeFse());
-            if (UoSource != null) {
-                UniteOrganisation uoAcq = UoSource;
-                if (cptCredit.getClient() != null && cptCredit.getClient().getPersonne() != null) {
-                    if (cptDebit != null && cptDebit.getEtiquette().equals(EtiquetteCompteCode.CPTECLIENT.name()) && cptDebit.getCompteAutre() != null) {
-                        emeteur = cptDebit.getClient().getPersonne();
-                    }
-                    mobileService.controleSeuil(oper, UoSource, uoAcq, emeteur, beneficiaire);
-                }
+        Operation dejaPayee = operationDejaPayee(reference, cptDebit.id(), cptCredit.id(), montant);
+        if (dejaPayee != null) {
+            ledgerProjectionService.link(reference, dejaPayee);
+            return dejaPayee;
+        }
+        ledgerAccountAdmission.admit(cptDebit);
+        ledgerAccountAdmission.admit(cptCredit);
+        transactionComptePtiService.ecritureComptex(cptDebit.codeFse() + ":" + cptDebit.valeurCompte(), cptCredit.codeFse() + ":" + cptCredit.valeurCompte(), montant, oper);
+        ledgerOperationRecorder.record(cptDebit.id(), cptCredit.id(), uuid, reference, description, montant);
+        return oper;
+    }
+
+    private Operation operationDejaPayee(String reference, long debitId, long creditId, BigDecimal montant) {
+        if (reference == null || reference.isBlank()) {
+            return null;
+        }
+        try {
+            List<Number> found = operationRepository.findVirementDejaPaye(reference, montant, debitId, creditId);
+            if (found.isEmpty()) {
+                return null;
             }
-        }*/
-        Operation operSave = operationRepository.save(oper);
-        stopWatch.start("1. EXECUTE ECRITURE");
-        transactionComptePtiService.ecritureComptex(cptDebit, cptCredit, montant, operSave);
-        log.info("FIN FORMATAGE DE L'OPERATION POUR COMPTABILISATION " + reference);
-        stopWatch.stop();
-        System.out.println(stopWatch.prettyPrint());
-        return operSave;
+            return operationRepository.findById(found.get(0).longValue()).orElse(null);
+        } catch (RuntimeException error) {
+            log.warn("recherche de la référence {} : {}", reference, error.toString());
+            return null;
+        }
     }
 
     @PostMapping("/getmontant")
@@ -523,64 +529,27 @@ public class GatewayResource {
         String canal = "CORISMONEY";
         //         } catch (CustomParameterizedException e) {
         try {
-            StopWatch stopWatch = new StopWatch("Measure virement");
-            log.info("DEBUT COMPTABILISATION SUR LE GATEWAY " + reference);
-            System.out.println("CPT...compteDebiteur: " + compteDebiteur);
-            System.out.println("compteCredit...compteCredit: " + compteCredit);
-            System.out.println("CODE...codeFseDebit: " + codeFseDebit);
-            stopWatch.start("1. Recherche compt debit");
-            log.info("DEBUT COMPTABILISATION SUR LE GATEWAY - RECHERCHE DU COMPTE DEBIT" + reference);
-            Compte cDebit = compteService.findByCompteFseOptimise(compteDebiteur, codeFseDebit);
-            cDebit = compteService.findCompteOne(cDebit.getId());
-            stopWatch.stop();
-            stopWatch.start("1. Recherche compt credit");
-            log.info("DEBUT COMPTABILISATION SUR LE GATEWAY - RECHERCHE DU COMPTE CREDIT" + reference);
-            Compte cCredit = compteService.findByCompteFseOptimise(compteCredit, codeFseCredit);
-            cCredit = compteService.findCompteOne(cCredit.getId());
-            stopWatch.stop();
-            BigDecimal montantApres = null;
-
+            CompteService.CompteVirement cDebit = compteService.findLegerPourVirement(compteDebiteur, codeFseDebit);
+            CompteService.CompteVirement cCredit = compteService.findLegerPourVirement(compteCredit, codeFseCredit);
             if ((cDebit != null) && (cCredit != null)) {
 
-                if (!cDebit.equals(cCredit)) {
-                    stopWatch.start("1. Recherche compt etiquette");
-                    EtiquetteCompte eti = etiquetteCompteRepository.findTop1ByCode(cDebit.getEtiquette());
-                    stopWatch.stop();
-                    if (eti != null) {
-                        boolean debiteur;
-                        if (eti.getEstDebiteur() != null) {
-                            debiteur = eti.getEstDebiteur();
-                        } else {
-                            debiteur = false;
-                        }
-                        if (debiteur) {
-                            montantApres = BigDecimal.ZERO;
-                        } else {
-                            montantApres = cDebit.getCompteAutre().getSolde().subtract(BigDecimal.valueOf(Double.parseDouble(montantDebit)));
-                            log.debug("montantApres " + montantApres);
-                        }
-                    } else {
-                        montantApres = cDebit.getCompteAutre().getSolde().subtract(BigDecimal.valueOf(Double.parseDouble(montantDebit)));
-                        log.debug("montantApres000 " + montantApres);
-                    }
-                    if (montantApres.doubleValue() >= 0) {
-                        stopWatch.start("1. Execute");
-                        Operation op = setOperation(cDebit, cCredit, reference, description, BigDecimal.valueOf(Double.parseDouble(montantDebit)));
-                        stopWatch.stop();
-                        System.out.println(stopWatch.prettyPrint());
+                if (cDebit.id() != cCredit.id()) {
+                    try {
+                        Operation op = setOperation(cDebit, cCredit, reference, description, new BigDecimal(montantDebit.trim()));
                         if (op != null) {
-                            log.info("SUCCES DE LA COMPTABILISATION " + reference);
                             msg.setCodeErr("0");
                             msg.setMsg("Opération effectuée avec succès");
-                            //  msg.setTransactionId(op.getCodeOperation());
                             return msg;
                         }
-                    } else {
-
-                        msg.setCodeErr("-1");
-                        msg.setCodeErr("-1");
-                        msg.setMsg("Solde insuffisant");
+                    } catch (LedgerTransferException error) {
+                        msg.setCodeErr(error.codeErr());
+                        msg.setMsg(error.getMessage());
                         log.info("ERREUR DE LA COMPTABILISATION SUR LE GATEWAY " + msg.getMsg() + " " + reference);
+                        return msg;
+                    } catch (NumberFormatException error) {
+                        msg.setCodeErr("-1");
+                        msg.setMsg("montant refusé");
+                        log.info("ERREUR DE LA COMPTABILISATION SUR LE GATEWAY montant refusé " + reference);
                         return msg;
                     }
                 } else {

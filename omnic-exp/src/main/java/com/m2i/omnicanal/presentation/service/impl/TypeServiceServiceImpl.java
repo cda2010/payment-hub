@@ -14,17 +14,19 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Service Implementation for managing Compte.
  */
 @Service
-@Transactional
 public class TypeServiceServiceImpl implements TypeServiceService{
 
     private final Logger log = LoggerFactory.getLogger(TypeServiceServiceImpl.class);
     
     private final TypeServiceRepository typeServiceRepository;
+    private final ConcurrentHashMap<String, Lecture> types = new ConcurrentHashMap<>();
+    private static final long LECTURE_MS = 60_000L;
 
     public TypeServiceServiceImpl(TypeServiceRepository typeServiceRepository) {
         this.typeServiceRepository = typeServiceRepository;
@@ -38,6 +40,7 @@ public class TypeServiceServiceImpl implements TypeServiceService{
      * @return the persisted entity
      */
     @Override
+    @Transactional
     public TypeServ save(TypeServ typeServ) {
         log.debug("Request to save Compte : {}", typeServ);
         TypeServ result = typeServiceRepository.save(typeServ);
@@ -78,6 +81,7 @@ public class TypeServiceServiceImpl implements TypeServiceService{
      *  @param id the id of the entity
      */
     @Override
+    @Transactional
     public void delete(Long id) {
         log.debug("Request to delete Compte : {}", id);
         typeServiceRepository.deleteById(id);
@@ -85,8 +89,23 @@ public class TypeServiceServiceImpl implements TypeServiceService{
 
     @Override
     public TypeService findByCodeTypeService(String codeService) {
-    
-        TypeServ typeServ = typeServiceRepository.findByCodeService(codeService);
-        return typeServ;
+        if (codeService == null) {
+            return null;
+        }
+        long maintenant = System.currentTimeMillis();
+        Lecture connue = types.get(codeService);
+        if (connue != null && connue.echeance > maintenant) {
+            return connue.valeur;
+        }
+        TypeServ charge = typeServiceRepository.findByCodeService(codeService);
+        if (charge != null) {
+            charge.getId();
+            charge.getCodeTypeService();
+            types.put(codeService, new Lecture(charge, maintenant + LECTURE_MS));
+        }
+        return charge;
+    }
+
+    private record Lecture(TypeService valeur, long echeance) {
     }
 }

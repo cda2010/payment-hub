@@ -34,6 +34,7 @@ public class ParamCanalService {
 public ParamCanalDTO save(ParamCanalDTO paramCanalDTO) {
             ParamCanal paramCanal = paramCanalMapper.toEntity(paramCanalDTO);
             paramCanal = paramCanalRepository.save(paramCanal);
+            ApiService.viderCanaux();
             return paramCanalMapper.toDto(paramCanal);
     }
 
@@ -65,5 +66,6 @@ public ParamCanalDTO save(ParamCanalDTO paramCanalDTO) {
     public void delete(Long id) {
         log.debug("Request to delete TypeService : {}", id);
         paramCanalRepository.deleteById(id);
+        ApiService.viderCanaux();
     }
 }

@@ -4,12 +4,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gateway.payment.catalog.bpmn.BpmnStepAttributes;
 import com.gateway.payment.catalog.bpmn.CatalogStepBindings;
+import com.gateway.payment.catalog.capability.CapabilityCodes;
 import com.gateway.payment.catalog.capability.CapabilityDispatcher;
 import com.gateway.payment.catalog.capability.CapabilityResult;
 import com.gateway.payment.catalog.casting.CatalogBindingDefinition;
 import com.gateway.payment.catalog.casting.CatalogUiBindingResolver;
 import com.gateway.payment.softrules.CatalogSoftRuleEngine;
 import com.gateway.payment.common.domain.PaymentStatus;
+import com.gateway.payment.common.domain.PaymentStatusTransitionGuard;
 import com.gateway.payment.common.exception.BusinessException;
 import com.gateway.payment.payment.domain.PaymentEvent;
 import com.gateway.payment.payment.domain.PaymentTransaction;
@@ -79,13 +81,45 @@ public class CatalogProductStepDelegate implements JavaDelegate {
             }
         });
 
+        if ("PREPARE_RECAP".equals(step)) {
+            applyStep(execution, tx, context, "CHECK_BALANCE", BpmnStepAttributes.EMPTY);
+            applyStep(execution, tx, context, "CHECK_LIMITS",
+                    new BpmnStepAttributes(CapabilityCodes.EVALUATE_RULES, "DESTINATION", null));
+            applyStep(execution, tx, context, "CALCULATE_FEES", BpmnStepAttributes.EMPTY);
+            tx.setCurrentStep("PREPARE_RECAP");
+            context.put("lastCatalogStep", "PREPARE_RECAP");
+            tx.setContextJson(writeJson(context));
+            transactionRepository.save(tx);
+            execution.setVariable("providerSuccess", true);
+            log.info("Catalog recap prepared paymentId={}", paymentId);
+            return;
+        }
+
+        applyStep(execution, tx, context, step, BpmnStepAttributes.of(execution));
+        tx.setContextJson(writeJson(context));
+        transactionRepository.save(tx);
+    }
+
+    /**
+     * Exécute une étape catalogue dans le contexte déjà chargé. L'appelant enregistre le dossier une fois.
+     */
+    private void applyStep(
+            DelegateExecution execution,
+            PaymentTransaction tx,
+            Map<String, Object> context,
+            String step,
+            BpmnStepAttributes bpmn
+    ) {
+        String paymentId = tx.getPaymentId();
         tx.setCurrentStep(step);
-        tx.applyStatus(PaymentStatus.PROCESSING);
+        if (!PaymentStatusTransitionGuard.isTerminal(tx.getStatus())) {
+            tx.applyStatus(PaymentStatus.PROCESSING);
+        }
         context.put("lastCatalogStep", step);
 
         CatalogBindingDefinition binding = CatalogStepBindings.merge(
                 uiBindingResolver.findInvokeBinding(context, step).orElse(null),
-                BpmnStepAttributes.of(execution),
+                bpmn != null ? bpmn : BpmnStepAttributes.EMPTY,
                 step);
         if (binding != null) {
             context.put("catalogBindingKind", binding.kind().name());
@@ -127,8 +161,6 @@ public class CatalogProductStepDelegate implements JavaDelegate {
                     && !step.startsWith("WAIT_")) {
                 addEvent(paymentId, "CATALOG_STEP", "Étape produit " + step);
             }
-            tx.setContextJson(writeJson(context));
-            transactionRepository.save(tx);
             execution.setVariable("providerSuccess", true);
             log.info("Catalog capability ok paymentId={} step={} capability={} softRules={}",
                     paymentId, step, context.get("catalogCapability"), capability.softRulesMatched());
@@ -204,8 +236,6 @@ public class CatalogProductStepDelegate implements JavaDelegate {
             addEvent(paymentId, "CATALOG_STEP", "Étape produit " + step);
         }
 
-        tx.setContextJson(writeJson(context));
-        transactionRepository.save(tx);
         execution.setVariable("providerSuccess", true);
         log.info("Catalog step ok paymentId={} step={} softRules={}", paymentId, step, soft.matched());
     }

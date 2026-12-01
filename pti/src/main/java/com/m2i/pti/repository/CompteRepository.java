@@ -148,6 +148,15 @@ public interface CompteRepository extends JpaRepository<Compte, Long> {
 
     @Query("select c from Compte c where c.valeurCompte= ?1 and coalesce(c.compteAutre.codeFse,?2)=?2")
     public Compte findByValeurCompteAndCodeFse(String cmpte, String codeFse);
+
+    @Query("select c from Compte c join fetch c.compteAutre a where c.valeurCompte = ?1 and coalesce(a.codeFse, ?2) = ?2 and (c.statutCompte is null or c.statutCompte = com.m2i.pti.domain.enumeration.StatutCompte.ACTIVE)")
+    Compte findPourVirement(String valeurCompte, String codeFse);
+
+    @Query(value = "select c.id, c.etiquette, c.valeur_compte, a.code_fse from compte c join compte_autre a on a.id = c.compte_autre_id where c.valeur_compte = ?1 and coalesce(a.code_fse, ?2) = ?2 and (c.statut_compte is null or c.statut_compte = 'ACTIVE')", nativeQuery = true)
+    List<Object[]> findLegerPourVirement(String valeurCompte, String codeFse);
+
+    @Query(value = "select a.solde from compte c join compte_autre a on a.id = c.compte_autre_id where c.id = ?1", nativeQuery = true)
+    List<BigDecimal> findSoldePourMoteur(long id);
     
     
     

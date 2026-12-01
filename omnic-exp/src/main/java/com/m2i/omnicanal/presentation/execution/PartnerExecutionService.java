@@ -17,10 +17,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -36,6 +42,17 @@ public class PartnerExecutionService {
     private final ObjectMapper json;
     private final TransactionTemplate writes;
     private final String publicBaseUrl;
+    private final ConcurrentHashMap<String, ModeCache> modes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ResultMessage> rejoues = new ConcurrentHashMap<>();
+    private static final long MODE_TTL_MS = 60_000;
+    private final ExecutorService journal = new ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(2048),
+            task -> {
+                Thread fil = new Thread(task, "ordre-partenaire");
+                fil.setDaemon(true);
+                return fil;
+            },
+            new ThreadPoolExecutor.DiscardPolicy());
 
     public PartnerExecutionService(OrdrePartenaireRepository ordres, JdbcTemplate jdbc, ObjectMapper json,
             PlatformTransactionManager transactions,
@@ -63,6 +80,9 @@ public class PartnerExecutionService {
         String explicit = ExecutionGate.explicitKey(raw);
         String resolved = explicit != null ? explicit : ExecutionGate.fingerprint(fse.codeFse(), codeMethode, raw);
         String key = resolved.length() > 200 ? resolved.substring(0, 200) : resolved;
+        if ("DIRECT".equals(mode) && !dialogue) {
+            return executerDirect(key, fse, api, codeMethode, mode, headers, partnerCall);
+        }
         OrdrePartenaire existing = ordres.findByCleIdempotence(key).orElse(null);
         ExecutionGate.Decision decision = ExecutionGate.decide(mode, dialogue, hasOtp, existing == null ? null : existing.getStatut());
         if (decision.action() == ExecutionGate.Action.REPLAY) {
@@ -78,6 +98,9 @@ public class PartnerExecutionService {
                 }
             }
             return new Outcome(hold(key, mode), false);
+        }
+        if ("DIRECT".equals(mode)) {
+            return executerDirect(key, fse, api, codeMethode, mode, headers, partnerCall);
         }
         OrdrePartenaire row = existing != null ? existing : insertInProgress(key, fse, api, codeMethode, mode);
         if (row == null) {
@@ -135,6 +158,45 @@ public class PartnerExecutionService {
         return replay(row);
     }
 
+    private Outcome executerDirect(String key, FseMode fse, Api api, String codeMethode, String mode,
+            Map<String, Object> headers, Supplier<ResultMessage> partnerCall) {
+        ResultMessage deja = rejoues.get(key);
+        if (deja != null) {
+            return new Outcome(deja, false);
+        }
+        headers.put("Idempotency-Key", key);
+        ResultMessage result;
+        try {
+            result = partnerCall.get();
+        } catch (RuntimeException ex) {
+            noterApres(key, fse, api, codeMethode, mode, -400, ex.getMessage(), null);
+            throw ex;
+        }
+        if (rejoues.size() > 8_192) {
+            rejoues.clear();
+        }
+        rejoues.put(key, result);
+        int err = result == null ? -400 : result.getErrCode();
+        noterApres(key, fse, api, codeMethode, mode, err,
+                result == null ? "Erreur inconnue" : result.getMsg(),
+                result == null ? null : result.getResponseEntity());
+        return new Outcome(result, true);
+    }
+
+    public ResultMessage rejeuMemoire(Api api, String codeMethode, Map<String, String> raw) {
+        if (ExecutionGate.otpDialogue(codeMethode)) {
+            return null;
+        }
+        FseMode fse = fseOf(api);
+        if (!"DIRECT".equals(ExecutionGate.normalizeMode(fse.mode()))) {
+            return null;
+        }
+        String explicit = ExecutionGate.explicitKey(raw);
+        String resolved = explicit != null ? explicit : ExecutionGate.fingerprint(fse.codeFse(), codeMethode, raw);
+        String key = resolved.length() > 200 ? resolved.substring(0, 200) : resolved;
+        return rejoues.get(key);
+    }
+
     private OrdrePartenaire insertInProgress(String key, FseMode fse, Api api, String codeMethode, String mode) {
         try {
             return writes.execute(status -> remember(key, fse, api, codeMethode, mode, "EN_COURS", null, null, null, null));
@@ -162,18 +224,33 @@ public class PartnerExecutionService {
         return ordres.saveAndFlush(row);
     }
 
-    private void store(Long id, String statut, int err, String message, Object body, String callback) {
-        writes.executeWithoutResult(status -> {
-            OrdrePartenaire row = ordres.findById(id).orElseThrow();
-            row.setStatut(statut);
-            row.setErrCode(err);
-            row.setMessage(cut(message));
-            row.setReponse(write(body));
-            if (callback != null) {
-                row.setCallbackUrl(callback);
+    private void noterApres(String key, FseMode fse, Api api, String codeMethode, String mode, int err, String message, Object body) {
+        String statut = err == 0 ? "TERMINE" : "ECHEC";
+        String payload = write(body);
+        String texte = cut(message);
+        String codeFse = fse == null ? null : fse.codeFse();
+        String codeApi = api == null ? null : api.getCodeApi();
+        journal.execute(() -> {
+            try {
+                Timestamp maintenant = Timestamp.from(Instant.now());
+                writes.executeWithoutResult(status -> jdbc.update(
+                        "insert into ordre_partenaire (cle_idempotence, code_fse, code_api, code_methode, mode_execution, statut, err_code, message, reponse, cree_le, mis_a_jour_le) "
+                                + "values (?,?,?,?,?,?,?,?,?,?,?) "
+                                + "on conflict (cle_idempotence) do update set statut = excluded.statut, err_code = excluded.err_code, message = excluded.message, reponse = excluded.reponse, mis_a_jour_le = excluded.mis_a_jour_le",
+                        key, codeFse, codeApi, codeMethode, mode, statut, err, texte, payload, maintenant, maintenant));
+            } catch (RuntimeException ex) {
+                log.debug("ordre partenaire non écrit {}", key);
             }
-            row.setMisAJourLe(Instant.now());
         });
+    }
+
+    private void store(Long id, String statut, int err, String message, Object body, String callback) {
+        String payload = write(body);
+        String texte = cut(message);
+        java.sql.Timestamp maintenant = java.sql.Timestamp.from(Instant.now());
+        writes.executeWithoutResult(status -> jdbc.update(
+                "update ordre_partenaire set statut = ?, err_code = ?, message = ?, reponse = ?, callback_url = coalesce(?, callback_url), mis_a_jour_le = ? where id = ?",
+                statut, err, texte, payload, callback, maintenant, id));
     }
 
     private ResultMessage replay(OrdrePartenaire row) {
@@ -218,9 +295,21 @@ public class PartnerExecutionService {
         if (api == null || api.getCodeApi() == null) {
             return new FseMode(null, "DIRECT");
         }
+        String codeApi = api.getCodeApi();
+        long maintenant = System.currentTimeMillis();
+        ModeCache connu = modes.get(codeApi);
+        if (connu != null && connu.until > maintenant) {
+            return connu.mode;
+        }
+        FseMode charge = lireMode(codeApi);
+        modes.put(codeApi, new ModeCache(charge, maintenant + MODE_TTL_MS));
+        return charge;
+    }
+
+    private FseMode lireMode(String codeApi) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select f.code_fse, f.mode_execution from fournisseur_service f join api a on a.fournisseur_service_id = f.id where a.code_api = ?",
-                api.getCodeApi());
+                codeApi);
         if (rows.isEmpty()) {
             return new FseMode(null, "DIRECT");
         }
@@ -274,5 +363,8 @@ public class PartnerExecutionService {
     }
 
     private record FseMode(String codeFse, String mode) {
+    }
+
+    private record ModeCache(FseMode mode, long until) {
     }
 }

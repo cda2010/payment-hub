@@ -85,6 +85,8 @@ public class MobileService {
     @Value("${m2i.security.pti.images.linux}")
     private String imagesPathLinux;
 
+    private final LectureRegles identites = new LectureRegles();
+
     private final TableauFraisService tableauFraisService;
     private final TypeServiceService typeServiceService;
     private final CanalService canalService;
@@ -3578,7 +3580,6 @@ public class MobileService {
 
     }
 
-    @Transactional(rollbackFor = CustomParameterizedException.class, noRollbackFor = CustomSettlementException.class)
     //  @HystrixCommand(fallbackMethod = "defautMessage")
     public MResponseOperation doOperation(MOperation mOperation) throws IOException, NoSuchAlgorithmException, JAXBException {
         log.info("DEBUT DE L'OPERATION" + mOperation.getIdentifiant());
@@ -3826,7 +3827,6 @@ public class MobileService {
                         operationService.comptabilisationOperationMad(operation, pointVenteExist.get(), null);
                         operationAuditService.rechercheSuivi(operation);
                         stopWatch.stop();
-                        System.out.println(stopWatch.prettyPrint());
                         return showMessage("0", "Operation effectuee avec succes.", operation);
                     } else {
                         log.info("Votre Operation est soumise a  validation" + operation.getCodeOperation());
@@ -6514,6 +6514,61 @@ public class MobileService {
         return map;
     }
 
+    private Emetteur emetteurDe(Personne personne) {
+        List<Emetteur> trouves = identites.lireSiTrouve(LectureRegles.cle("emetteur", personne.getId()), () -> {
+            List<Emetteur> liste = emetteurRepository.findAllByPersonneId(personne.getId());
+            if (liste == null || liste.isEmpty()) {
+                return List.of();
+            }
+            Emetteur emetteur = liste.get(0);
+            if (emetteur.getPersonne() != null) {
+                emetteur.getPersonne().getId();
+            }
+            return List.of(emetteur);
+        });
+        if (!trouves.isEmpty()) {
+            return trouves.get(0);
+        }
+        Emetteur emetteur = new Emetteur();
+        emetteur.personne(personne);
+        emetteur = emetteurRepository.save(emetteur);
+        identites.memoriser(LectureRegles.cle("emetteur", personne.getId()), List.of(emetteur));
+        return emetteur;
+    }
+
+    private Beneficiaire beneficiaireDe(Personne personne) {
+        List<Beneficiaire> trouves = identites.lireSiTrouve(LectureRegles.cle("beneficiaire", personne.getId()), () -> {
+            List<Beneficiaire> liste = beneficiaireRepository.findAllByPersonneId(personne.getId());
+            if (liste == null || liste.isEmpty()) {
+                return List.of();
+            }
+            Beneficiaire beneficiaire = liste.get(0);
+            if (beneficiaire.getPersonne() != null) {
+                beneficiaire.getPersonne().getId();
+            }
+            return List.of(beneficiaire);
+        });
+        if (!trouves.isEmpty()) {
+            return trouves.get(0);
+        }
+        Beneficiaire beneficiaire = new Beneficiaire();
+        beneficiaire.personne(personne);
+        beneficiaire = beneficiaireRepository.save(beneficiaire);
+        identites.memoriser(LectureRegles.cle("beneficiaire", personne.getId()), List.of(beneficiaire));
+        return beneficiaire;
+    }
+
+    private Piece pieceDe(Personne personne) {
+        List<Piece> trouves = identites.lireSiTrouve(LectureRegles.cle("piece", personne.getId()), () -> {
+            List<Piece> pieces = pieceRepository.findByTitulaireId(personne.getId());
+            if (pieces == null || pieces.isEmpty()) {
+                return List.of();
+            }
+            return List.of(pieces.get(0));
+        });
+        return trouves.isEmpty() ? null : trouves.get(0);
+    }
+
     /**
      * @param infos
      * @param estBeneficiare
@@ -6525,47 +6580,20 @@ public class MobileService {
 
         MPersonne titulaire = infos.getTitulaire();
         if (titulaire.getTelephone() != null && titulaire.getCodeTelephone() != null) {
-            System.out.println("--titulaire.getTelephone()---");
-            System.out.println(titulaire.getTelephone());
-            System.out.println("--titulaire.getTelephone()---");
-            // TODO: 22/02/2024 Prise en compte des beneficiaires enregistré plusieurs fois
-            Optional<Personne> searchPersonne = personneService.findPersonneByPhoneAndCodePays(titulaire.getTelephone(), titulaire.getCodeTelephone());//Inclure le code
+            Optional<Personne> searchPersonne = personneService.findPersonneByPhoneAndCodePays(titulaire.getTelephone(), titulaire.getCodeTelephone());
             if (searchPersonne != null && searchPersonne.isPresent()) {
                 Personne p = searchPersonne.get();
                 if (estBeneficiare) {
-                    Beneficiaire beneficiaire; //= beneficiaireRepository.findByPersonneId(p.getId());
-                    List<Beneficiaire> listebeneficiaire = beneficiaireRepository.findAllByPersonneId(p.getId());
-                    if (listebeneficiaire != null && listebeneficiaire.size() > 0) {
-                        beneficiaire = listebeneficiaire.get(0);
-                    } else { //Nouveau benefiaire
-                        beneficiaire = new Beneficiaire();
-                        beneficiaire.personne(p);
-                        beneficiaire = beneficiaireRepository.save(beneficiaire);
-
-                    }
-                    operation.setBeneficaire(beneficiaire);
-                    List<Piece> pieces = pieceRepository.findByTitulaireId(p.getId());
-                    if (!pieces.isEmpty()) {
-                        operation.setPieceBeneficiaire(pieces.get(0));
+                    operation.setBeneficaire(beneficiaireDe(p));
+                    Piece piece = pieceDe(p);
+                    if (piece != null) {
+                        operation.setPieceBeneficiaire(piece);
                     }
                 } else {
-                    System.out.println("--p.getId()---");
-                    System.out.println(p.getId());
-                    System.out.println("--p.getId()---");
-                    Emetteur emetteur; //emetteurRepository.findByPersonneId(p.getId());
-                    List<Emetteur> listeemetteur = emetteurRepository.findAllByPersonneId(p.getId());
-                    if (listeemetteur != null && listeemetteur.size() > 0) {
-                        emetteur = listeemetteur.get(0);
-                    } else {
-                        emetteur = new Emetteur();
-                        emetteur.personne(p);
-                        emetteur = emetteurRepository.save(emetteur);
-
-                    }
-                    operation.setEmetteur(emetteur);
-                    List<Piece> pieces = pieceRepository.findByTitulaireId(p.getId());
-                    if (!pieces.isEmpty()) {
-                        operation.setPieceEmetteur(pieces.get(0));
+                    operation.setEmetteur(emetteurDe(p));
+                    Piece piece = pieceDe(p);
+                    if (piece != null) {
+                        operation.setPieceEmetteur(piece);
                     }
                 }
             } else {

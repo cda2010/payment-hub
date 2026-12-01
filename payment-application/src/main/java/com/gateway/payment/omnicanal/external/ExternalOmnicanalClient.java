@@ -7,8 +7,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.StringUtils;
@@ -17,10 +20,12 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,22 +39,45 @@ public class ExternalOmnicanalClient implements AccesOmnicanal {
 
     private final ExternalOmnicanalProperties properties;
     private final RestClient http;
+    private final TransactionTemplate sansTransaction;
     private volatile CachedToken cachedToken;
 
     @Autowired
-    public ExternalOmnicanalClient(RestClient.Builder builder, ExternalOmnicanalProperties properties) {
-        this(http(builder, properties), properties);
+    public ExternalOmnicanalClient(
+            RestClient.Builder builder,
+            ExternalOmnicanalProperties properties,
+            PlatformTransactionManager transactions
+    ) {
+        this(http(builder, properties), properties, transactions);
     }
 
     ExternalOmnicanalClient(RestClient http, ExternalOmnicanalProperties properties) {
+        this(http, properties, null);
+    }
+
+    private ExternalOmnicanalClient(
+            RestClient http,
+            ExternalOmnicanalProperties properties,
+            PlatformTransactionManager transactions
+    ) {
         this.properties = properties;
         this.http = http;
+        if (transactions == null) {
+            this.sansTransaction = null;
+        } else {
+            TransactionTemplate modele = new TransactionTemplate(transactions);
+            modele.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+            this.sansTransaction = modele;
+        }
     }
 
     private static RestClient http(RestClient.Builder builder, ExternalOmnicanalProperties properties) {
         Duration timeout = Duration.parse(properties.getTimeout());
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(timeout);
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(timeout)
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(client);
         factory.setReadTimeout(timeout);
         String base = properties.getBaseUrl() == null ? "" : properties.getBaseUrl().replaceAll("/+$", "");
         return builder.baseUrl(base).requestFactory(factory).build();
@@ -62,6 +90,7 @@ public class ExternalOmnicanalClient implements AccesOmnicanal {
     public Map<String, Object> boundary(String codeFse, String codeMethode, String otrParametre) {
         requireEnabled();
         log.info("omnicanal externe {} / {} vers {}", codeFse, codeMethode, properties.getBaseUrl());
+        return horsTransaction(() -> {
         try {
             Map<String, Object> body = http.post()
                     .uri(uri -> uri.path("/api/boundaryByTypeMethode")
@@ -82,6 +111,7 @@ public class ExternalOmnicanalClient implements AccesOmnicanal {
                     HttpStatus.BAD_GATEWAY
             );
         }
+        });
     }
 
     public List<Map<String, Object>> comptes() {
@@ -196,6 +226,7 @@ public class ExternalOmnicanalClient implements AccesOmnicanal {
 
     public Map<String, Object> presentation(ExternalPresentationRequest request) {
         requireEnabled();
+        return horsTransaction(() -> {
         try {
             Map<String, Object> body = http.post()
                     .uri("/api/omnicanalPresentation")
@@ -214,6 +245,14 @@ public class ExternalOmnicanalClient implements AccesOmnicanal {
                     HttpStatus.BAD_GATEWAY
             );
         }
+        });
+    }
+
+    private <T> T horsTransaction(Supplier<T> travail) {
+        if (sansTransaction == null) {
+            return travail.get();
+        }
+        return sansTransaction.execute(status -> travail.get());
     }
 
     public static String otrParametre(Map<String, String> params) {

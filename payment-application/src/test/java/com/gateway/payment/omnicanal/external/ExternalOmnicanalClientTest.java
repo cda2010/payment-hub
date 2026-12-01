@@ -42,7 +42,7 @@ class ExternalOmnicanalClientTest {
 
     @Test
     void disabled_client_does_not_call_the_network() {
-        ExternalOmnicanalClient client = new ExternalOmnicanalClient(RestClient.builder(), properties(false));
+        ExternalOmnicanalClient client = new ExternalOmnicanalClient(RestClient.builder().build(), properties(false));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> client.boundary("0011", "GETINFOS", ""));
 

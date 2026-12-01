@@ -68,6 +68,7 @@ public class SecurityConfig {
                                 "/swagger-ui.html"
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/internal/omnicanal/transfer-result").permitAll()
                         // Canal Omnicanal (auth via X-Api-Key — CanalApiKeyFilter)
                         .requestMatchers(
                                 "/api/v1/boundaryByTypeMethode",

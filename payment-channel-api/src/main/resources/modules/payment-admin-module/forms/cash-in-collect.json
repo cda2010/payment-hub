@@ -1,0 +1,36 @@
+{
+  "formio": {
+    "display": "form",
+    "components": [
+      {
+        "type": "htmlelement",
+        "key": "recap",
+        "tag": "p",
+        "content": "L'agent doit avoir encaissé le cash avant de créditer le compte."
+      },
+      {
+        "type": "checkbox",
+        "key": "confirmAgentCollect",
+        "label": "Le cash a été remis à l'agent",
+        "input": true,
+        "defaultValue": false,
+        "validate": { "required": true }
+      },
+      {
+        "type": "button",
+        "key": "submit",
+        "label": "Submit",
+        "input": true,
+        "hidden": true
+      }
+    ]
+  },
+  "i18n": {
+    "fr": {
+      "Le cash a été remis à l'agent": "Le cash a été remis à l'agent"
+    },
+    "en": {
+      "Le cash a été remis à l'agent": "Cash was handed to the agent"
+    }
+  }
+}

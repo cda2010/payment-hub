@@ -12,6 +12,9 @@ import org.springframework.data.jpa.repository.*;
  */
 @SuppressWarnings("unused")
 public interface MethodeRepository extends EntityRepository<MethodeFonction,Long> {
+    @Query("select m from MethodeFonction m left join fetch m.api a left join fetch a.fournisseurService where m.id = ?1")
+    MethodeFonction chargerPourAppel(Long id);
+
 @Query("Select m from MethodeFonction m where m.api.id=?1")
     public List<MethodeFonction> findByApi(Long idApi);
     @Query("Select m from MethodeFonction m where m.codeMethode=?1 " )

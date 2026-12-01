@@ -75,7 +75,7 @@ public class ExternalOmnicanalCatalogGateway {
         return toResult(body, operationCode, typeMethode, codeFse, false);
     }
 
-    public ProviderExecutionResult presentation(
+    public ExternalPresentationRequest presentationRequest(
             PaymentTransaction tx,
             String sourceFse,
             String destFse,
@@ -91,7 +91,6 @@ public class ExternalOmnicanalCatalogGateway {
         if (!StringUtils.hasText(fees)) {
             fees = "0";
         }
-        // paymentId, pas le client : la référence sert aussi de clé d'idempotence partenaire.
         String reference = first(params, "paymentId", "transactionReference", "idempotencyKey");
         if (!StringUtils.hasText(reference) && tx != null) {
             reference = tx.getPaymentId();
@@ -149,7 +148,7 @@ public class ExternalOmnicanalCatalogGateway {
             }
         }
 
-        ExternalPresentationRequest request = new ExternalPresentationRequest(
+        return new ExternalPresentationRequest(
                 canal,
                 reference,
                 service,
@@ -158,6 +157,15 @@ public class ExternalOmnicanalCatalogGateway {
                 "01",
                 fields
         );
+    }
+
+    public ProviderExecutionResult presentation(
+            PaymentTransaction tx,
+            String sourceFse,
+            String destFse,
+            Map<String, String> userParams
+    ) {
+        ExternalPresentationRequest request = presentationRequest(tx, sourceFse, destFse, userParams);
         Map<String, Object> body = client.presentation(request);
         return toResult(body, "TRANSFERT", "TRANSFERT", sourceFse, true);
     }
@@ -223,6 +231,13 @@ public class ExternalOmnicanalCatalogGateway {
         String explicit = first(params, "codeService", "codeTypeService");
         if (StringUtils.hasText(explicit)) {
             return explicit;
+        }
+        String capability = first(params, "partnerCapability");
+        if ("EXECUTE_CASHOUT".equalsIgnoreCase(capability)) {
+            return ACCOUNT_WITHDRAWAL;
+        }
+        if ("EXECUTE_CASHIN".equalsIgnoreCase(capability)) {
+            return CASH_TO_ACCOUNT;
         }
         String product = first(params, "productCode", "catalogProductCode");
         String step = tx != null && tx.getCurrentStep() != null

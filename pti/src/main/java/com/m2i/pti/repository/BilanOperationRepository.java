@@ -7,7 +7,9 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import org.springframework.data.jpa.repository.*;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -25,6 +27,11 @@ public interface BilanOperationRepository extends JpaRepository<BilanOperation, 
             " And (b.clientEmetteur.id=:clientEmetteurId or b.clientEmetteur.id is null) And b.organisationEm.id =:uoEmetteurId And b.organisationAcq.id =:uoAcqId  And b.dateDerniereOperation=:dateDerniereOperation ")
     List<BilanOperation> findFraisByMultiParamsAndActeur(@Param("acteurId") Long acteurId, @Param("typeServiceId") Long typeServiceId, @Param("canalId") Long canalId, @Param("clientBeneficiaireId") Long clientBeneficiaireId, @Param("clientEmetteurId") Long clientEmetteurId, @Param("uoEmetteurId") Long uoEmetteurId, @Param("uoAcqId") Long uoAcqId, @Param("dateDerniereOperation") LocalDate dateDerniereOperation);
 
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update BilanOperation b set b.montant = coalesce(b.montant, 0) + :montant, b.nombre = coalesce(b.nombre, 0) + 1 where b.id = :id")
+    int ajouter(@Param("id") Long id, @Param("montant") BigDecimal montant);
+
     
 //      @Query("select b from BilanOperation b where b.acteur.id is null and b.typeService.id=:typeServiceId  And b.canal.id=:canalId  "
 //            + "And (b.clientBeneficiaire.id=:clientBeneficiaireId or b.clientBeneficiaire.id is null) " +
@@ -39,6 +46,25 @@ public interface BilanOperationRepository extends JpaRepository<BilanOperation, 
     List<BilanOperation> findFraisByMultiParamsAndClient(@Param("typeServiceId") Long typeServiceId, @Param("canalId") Long canalId, @Param("clientBeneficiaireId") Long clientBeneficiaireId, @Param("uoEmetteurId") Long uoEmetteurId, @Param("uoAcqId") Long uoAcqId, @Param("dateDerniereOperation") LocalDate dateDerniereOperation);
 
     
+    @Query("select count(b), coalesce(sum(b.montant), 0), coalesce(sum(b.nombre), 0) from BilanOperation b where (b.acteur.id=:acteurId or :acteurId is null) and b.typeService.id=:typeServiceId  And b.canal.id = :canalId  And (b.beneficiaire.id = :clientBeneficiaireId or :clientBeneficiaireId is null) " +
+            " And (b.emetteur.id = :clientEmetteurId or :clientEmetteurId is null) And (b.organisationEm.id =:uoEmetteurId or b.organisationEm.id is null) And (b.organisationAcq.id = :uoAcqId or b.organisationAcq.id is null)" +
+            " and b.dateDerniereOperation between :dateDerniereOperation and :dateDerniereOperation2")
+    List<Object[]> sommerPeriode(@Param("acteurId") Long acteurId, @Param("typeServiceId") Long typeServiceId,
+                                 @Param("canalId") Long canalId, @Param("clientBeneficiaireId") Long clientBeneficiaireId,
+                                 @Param("clientEmetteurId") Long clientEmetteurId, @Param("uoEmetteurId") Long uoEmetteurId,
+                                 @Param("uoAcqId") Long uoAcqId, @Param("dateDerniereOperation") LocalDate dateDerniereOperation,
+                                 @Param("dateDerniereOperation2") LocalDate dateDerniereOperation2);
+
+    @Query("select count(b), coalesce(sum(b.montant), 0), coalesce(sum(b.nombre), 0) from BilanOperation b where (b.acteur.id = :acteurId or :acteurId is null ) and (b.typeService.id = :typeServiceId or :typeServiceId is null)   And b.canal.id = :canalId "
+            + " And (( b.clientBeneficiaire.id = :clientBeneficiaireId ) ) "
+            + "  And ((b.organisationEm.id = :uoEmetteurId or :uoEmetteurId  is null) or (b.organisationAcq.id = :uoAcqId or :uoAcqId is null))"
+            + " and b.dateDerniereOperation between :dateDerniereOperation and :dateDerniereOperation2")
+    List<Object[]> sommerPeriodeSansOrganisation(@Param("acteurId") Long acteurId, @Param("typeServiceId") Long typeServiceId,
+                                                 @Param("canalId") Long canalId, @Param("clientBeneficiaireId") Long clientBeneficiaireId,
+                                                 @Param("uoEmetteurId") Long uoEmetteurId,
+                                                 @Param("uoAcqId") Long uoAcqId, @Param("dateDerniereOperation") LocalDate dateDerniereOperation,
+                                                 @Param("dateDerniereOperation2") LocalDate dateDerniereOperation2);
+
     @Query("select b from BilanOperation b where (b.acteur.id=:acteurId or :acteurId is null) and b.typeService.id=:typeServiceId  And b.canal.id = :canalId  And (b.beneficiaire.id = :clientBeneficiaireId or :clientBeneficiaireId is null) " +
             " And (b.emetteur.id = :clientEmetteurId or :clientEmetteurId is null) And (b.organisationEm.id =:uoEmetteurId or b.organisationEm.id is null) And (b.organisationAcq.id = :uoAcqId or b.organisationAcq.id is null)" +
             " and b.dateDerniereOperation between :dateDerniereOperation and :dateDerniereOperation2")

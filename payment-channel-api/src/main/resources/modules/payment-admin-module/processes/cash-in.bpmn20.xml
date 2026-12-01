@@ -2,8 +2,8 @@
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:flowable="http://flowable.org/bpmn" xmlns:pay="http://payment-gateway/schema/bpmn/pay" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:omgdc="http://www.omg.org/spec/DD/20100524/DC" xmlns:omgdi="http://www.omg.org/spec/DD/20100524/DI" targetNamespace="http://payment-gateway/catalog" xsi:schemaLocation="http://www.omg.org/spec/BPMN/20100524/MODEL BPMN20.xsd">
   <process id="cashIn" name="Cash-in (Catalog)" isExecutable="true">
     <documentation>
-      Montant → compte destination → réseau agent → frais → rules → récap → OTP →
-      code dépôt → attente encaissement agent → crédit → notify.
+      Montant → compte destination → réseau agent → frais → rules → récap.
+      L'encaissement agent est un écran : le crédit n'est ordonné qu'après sa validation.
     </documentation>
     <startEvent id="start" name="Start" />
     <sequenceFlow id="flow_start" sourceRef="start" targetRef="CAPTURE_AMOUNT" />
@@ -18,15 +18,11 @@
     <serviceTask id="EVALUATE_RULES" name="05 Evaluate rules" flowable:delegateExpression="${catalogStepDelegate}" pay:capability="EVALUATE_RULES" pay:actorRole="DESTINATION" />
     <sequenceFlow id="flow_05" sourceRef="EVALUATE_RULES" targetRef="CONFIRM" />
     <userTask id="CONFIRM" name="06 Recap confirm" flowable:formKey="product-recap" />
-    <sequenceFlow id="flow_06" sourceRef="CONFIRM" targetRef="WAIT_AGENT_COLLECT" />
-    <serviceTask id="WAIT_AGENT_COLLECT" name="09 Wait agent collect cash" flowable:delegateExpression="${catalogStepDelegate}" pay:capability="WAIT">
-      <incoming>flow_06</incoming>
-    </serviceTask>
-    <sequenceFlow id="flow_09" sourceRef="WAIT_AGENT_COLLECT" targetRef="EXECUTE_CASHIN" />
-    <serviceTask id="EXECUTE_CASHIN" name="10 Credit destination" flowable:delegateExpression="${catalogStepDelegate}" pay:capability="EXECUTE_CASHIN" pay:actorRole="DESTINATION" pay:operation="TRANSFERT" />
-    <sequenceFlow id="flow_10" sourceRef="EXECUTE_CASHIN" targetRef="NOTIFY" />
-    <serviceTask id="NOTIFY" name="11 Notify" flowable:delegateExpression="${catalogStepDelegate}" pay:capability="NOTIFY" />
-    <sequenceFlow id="flow_11" sourceRef="NOTIFY" targetRef="end" />
+    <sequenceFlow id="flow_06" sourceRef="CONFIRM" targetRef="CONFIRM_AGENT_COLLECT" />
+    <userTask id="CONFIRM_AGENT_COLLECT" name="09 Agent collects cash" flowable:formKey="cash-in-collect" />
+    <sequenceFlow id="flow_09" sourceRef="CONFIRM_AGENT_COLLECT" targetRef="READY_TO_TRANSFER" />
+    <receiveTask id="READY_TO_TRANSFER" name="10 Ready to transfer" pay:capability="EXECUTE_CASHIN" pay:operation="TRANSFERT" />
+    <sequenceFlow id="flow_10" sourceRef="READY_TO_TRANSFER" targetRef="end" />
     <endEvent id="end" name="End" />
   </process>
   <bpmndi:BPMNDiagram id="BPMNDiagram_cashIn">
@@ -52,14 +48,11 @@
       <bpmndi:BPMNShape id="CONFIRM_di" bpmnElement="CONFIRM">
         <omgdc:Bounds x="860" y="-150" width="120" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="WAIT_AGENT_COLLECT_di" bpmnElement="WAIT_AGENT_COLLECT">
+      <bpmndi:BPMNShape id="CONFIRM_AGENT_COLLECT_di" bpmnElement="CONFIRM_AGENT_COLLECT">
         <omgdc:Bounds x="480" y="340" width="120" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EXECUTE_CASHIN_di" bpmnElement="EXECUTE_CASHIN">
+      <bpmndi:BPMNShape id="READY_TO_TRANSFER_di" bpmnElement="READY_TO_TRANSFER">
         <omgdc:Bounds x="710" y="380" width="120" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="NOTIFY_di" bpmnElement="NOTIFY">
-        <omgdc:Bounds x="860" y="220" width="120" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="end_di" bpmnElement="end">
         <omgdc:Bounds x="1020" y="242" width="36" height="36" />
@@ -117,12 +110,6 @@
         <omgdi:waypoint x="845" y="420" />
         <omgdi:waypoint x="845" y="260" />
         <omgdi:waypoint x="860" y="260" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="flow_11_di" bpmnElement="flow_11">
-        <omgdi:waypoint x="920" y="300" />
-        <omgdi:waypoint x="920" y="271" />
-        <omgdi:waypoint x="1038" y="271" />
-        <omgdi:waypoint x="1038" y="242" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

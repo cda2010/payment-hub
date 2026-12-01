@@ -74,6 +74,10 @@ services:
       DB_USER: gateway
       DB_PASSWORD: gateway
       SPRING_DATASOURCE_URL: jdbc:postgresql://pgbouncer:5432/payment_gateway
+      FLOWABLE_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flowable
+      FLOWABLE_DATASOURCE_USERNAME: gateway
+      FLOWABLE_DATASOURCE_PASSWORD: gateway
+      FLOWABLE_POOL_MAX: "10"
       REDIS_HOST: redis
       REDIS_PORT: 6379
       GATEWAY_REDIS_ENABLED: "true"

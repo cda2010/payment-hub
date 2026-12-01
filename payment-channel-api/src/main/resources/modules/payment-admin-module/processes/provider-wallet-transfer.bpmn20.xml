@@ -2,6 +2,7 @@
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xmlns:flowable="http://flowable.org/bpmn"
+             xmlns:pay="http://payment-gateway/schema/bpmn/pay"
              xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
              xmlns:omgdc="http://www.omg.org/spec/DD/20100524/DC"
              xmlns:omgdi="http://www.omg.org/spec/DD/20100524/DI"
@@ -23,11 +24,12 @@
     <sequenceFlow id="flow_otp_gen" sourceRef="generateOtp" targetRef="enterOtp"/>
 
     <userTask id="enterOtp" name="Saisie OTP" flowable:formKey="provider-otp-code"/>
-    <sequenceFlow id="flow_otp" sourceRef="enterOtp" targetRef="transferExecute"/>
+    <sequenceFlow id="flow_otp" sourceRef="enterOtp" targetRef="READY_TO_TRANSFER"/>
 
-    <serviceTask id="transferExecute" name="Exécuter transfert"
-                 flowable:delegateExpression="${gatewayProviderCallDelegate}"/>
-    <sequenceFlow id="flow_end" sourceRef="transferExecute" targetRef="end"/>
+    <receiveTask id="READY_TO_TRANSFER" name="Exécuter transfert"
+                 pay:capability="EXECUTE_TRANSFER"
+                 pay:operation="TRANSFERT"/>
+    <sequenceFlow id="flow_end" sourceRef="READY_TO_TRANSFER" targetRef="end"/>
 
     <endEvent id="end" name="End"/>
   </process>
@@ -46,7 +48,7 @@
       <bpmndi:BPMNShape id="enterOtp_di" bpmnElement="enterOtp">
         <omgdc:Bounds x="520" y="140" width="120" height="80"/>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="transferExecute_di" bpmnElement="transferExecute">
+      <bpmndi:BPMNShape id="READY_TO_TRANSFER_di" bpmnElement="READY_TO_TRANSFER">
         <omgdc:Bounds x="690" y="140" width="120" height="80"/>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="end_di" bpmnElement="end">

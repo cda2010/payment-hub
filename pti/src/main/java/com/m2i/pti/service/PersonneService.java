@@ -28,6 +28,7 @@ import org.springframework.data.domain.Sort;
 public class PersonneService {
 
     private final Logger log = LoggerFactory.getLogger(PersonneService.class);
+    private final LectureRegles telephones = new LectureRegles();
 
     private final PersonneRepository personneRepository;
 
@@ -674,16 +675,15 @@ public class PersonneService {
     }
 
     public Optional<Personne> findPersonneByPhoneAndCodePays(String telephone, String codeTelephone) {
-
         log.debug("Recherche dans personne telephone : {}", codeTelephone);
-        log.debug("telephone : {}", telephone);
-        PersonneDTO searchPersonne = personneRepository.findPersonneByPhoneAndCodeIndicatif(telephone, codeTelephone);
-        if (searchPersonne != null) {
-            return Optional.of(personneMapper.toEntity(searchPersonne));
-        } else {
+        List<PersonneDTO> trouves = telephones.lireSiTrouve(LectureRegles.cle(telephone, codeTelephone), () -> {
+            PersonneDTO searchPersonne = personneRepository.findPersonneByPhoneAndCodeIndicatif(telephone, codeTelephone);
+            return searchPersonne == null ? List.of() : List.of(searchPersonne);
+        });
+        if (trouves.isEmpty()) {
             return Optional.empty();
         }
-
+        return Optional.of(personneMapper.toEntity(trouves.get(0)));
     }
 
     @Transactional(readOnly = true)

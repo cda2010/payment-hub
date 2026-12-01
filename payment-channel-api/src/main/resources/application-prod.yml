@@ -30,6 +30,16 @@ gateway:
   encryption:
     secret-key: ${ENCRYPTION_SECRET}
 
+flowable:
+  datasource:
+    url: ${FLOWABLE_DATASOURCE_URL:jdbc:postgresql://localhost:5432/flowable}
+    username: ${FLOWABLE_DATASOURCE_USERNAME:postgres}
+    password: ${FLOWABLE_DATASOURCE_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: ${FLOWABLE_POOL_MAX:20}
+      minimum-idle: 4
+      pool-name: flowable-pool
+
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/payment_gateway?autoReconnect=true 

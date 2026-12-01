@@ -56,6 +56,14 @@ public class OutboxDispatcherJob {
                 PageRequest.of(0, properties.batchSize()));
         for (DomainOutbox row : due) {
             try {
+                if (DomainEventTypes.OMNICANAL_TRANSFER_REQUESTED.equals(row.getEventType())) {
+                    kafka.publishTransfer(row);
+                    row.setStatus(OutboxStatus.SENT);
+                    row.setPublishedAt(Instant.now());
+                    row.setLastError(null);
+                    outbox.save(row);
+                    continue;
+                }
                 if (notifications.handles(row)) {
                     notifications.dispatch(row);
                 }

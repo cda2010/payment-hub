@@ -5,6 +5,7 @@ import com.gateway.payment.common.domain.ServiceTypeCode;
 import com.gateway.payment.common.exception.BusinessException;
 import com.gateway.payment.configuration.domain.PaymentProvider;
 import com.gateway.payment.configuration.repository.PaymentProviderRepository;
+import com.gateway.payment.omnicanal.external.ExternalPresentationRequest;
 import com.gateway.payment.omnicanal.external.RuntimeProviderResolver;
 import com.gateway.payment.omnicanal.response.CanalLegResult;
 import com.gateway.payment.omnicanal.response.SpecRunResult;
@@ -190,6 +191,22 @@ public class OmnicanalCatalogInvocationService {
         String typeMethode = toTypeMethode(operationCode);
         Map<String, String> userParams = buildUserParams(context, input, codeFse.get(), null);
         userParams.putIfAbsent("codeFse", codeFse.get());
+        if ("GENERATE_OTP".equals(typeMethode)) {
+            // L'URL partenaire liste tous ses paramètres. Le dossier complet casse cette URL.
+            String compte = userParams.get("valeurCompte");
+            if (!StringUtils.hasText(compte)) {
+                compte = userParams.get("sourceAccount");
+            }
+            Map<String, String> court = new LinkedHashMap<>();
+            court.put("otp", "0");
+            court.put("action", "GENERER");
+            court.put("codeAgence", "0");
+            court.put("teneur", codeFse.get());
+            if (StringUtils.hasText(compte)) {
+                court.put("valeurCompte", compte);
+            }
+            userParams = court;
+        }
         enrichTxUserParams(tx, userParams);
 
         if (externalGateway != null && externalGateway.enabled()) {
@@ -241,6 +258,55 @@ public class OmnicanalCatalogInvocationService {
     /**
      * Transfert SpecDriven (SOURCE/DEST → schéma → N jambes → connecteurs).
      */
+    public Optional<ExternalPresentationRequest> prepareExternalPresentation(
+            PaymentTransaction tx,
+            Map<String, Object> context
+    ) {
+        if (externalGateway == null || !externalGateway.enabled()) {
+            return Optional.empty();
+        }
+        String sourceProvider = firstNonBlank(
+                roleProvider(context, "SOURCE"),
+                string(context, "payProviderCode"),
+                string(context, "providerCode"),
+                string(context, "sourceRail"),
+                tx.getProviderCode()
+        );
+        String destProvider = firstNonBlank(
+                roleProvider(context, "DESTINATION"),
+                roleProvider(context, "AGENT_NETWORK"),
+                string(context, "agentNetwork"),
+                string(context, "destinationProvider"),
+                string(context, "billProviderCode"),
+                sourceProvider
+        );
+        Optional<String> sourceFse = resolveTransferFse(context,
+                roleProvider(context, "SOURCE"),
+                string(context, "payProviderCode"),
+                string(context, "providerCode"),
+                string(context, "sourceRail"),
+                tx.getProviderCode(),
+                roleProvider(context, "AGENT_NETWORK"),
+                string(context, "agentNetwork"));
+        Optional<String> destFse = resolveTransferFse(context,
+                roleProvider(context, "DESTINATION"),
+                roleProvider(context, "AGENT_NETWORK"),
+                string(context, "agentNetwork"),
+                string(context, "destinationProvider"),
+                string(context, "billProviderCode"),
+                sourceProvider);
+        if (sourceFse.isEmpty() || destFse.isEmpty()) {
+            throw new BusinessException(
+                    "CODE_FSE_REQUIRED",
+                    "codeFse SOURCE/DEST requis pour EXECUTE_TRANSFER (source="
+                            + sourceProvider + ", dest=" + destProvider + ")"
+            );
+        }
+        Map<String, String> userParams = buildUserParams(context, Map.of(), sourceFse.get(), destFse.get());
+        enrichTxUserParams(tx, userParams);
+        return Optional.of(externalGateway.presentationRequest(tx, sourceFse.get(), destFse.get(), userParams));
+    }
+
     public Optional<ProviderExecutionResult> executeTransfer(
             PaymentTransaction tx,
             Map<String, Object> context,

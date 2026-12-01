@@ -16,7 +16,10 @@ import com.m2i.omnicanal.presentation.repository.MethodeRepository;
 import com.m2i.omnicanal.presentation.repository.OperationRepository;
 import com.m2i.omnicanal.presentation.service.MethodeService;
 import com.m2i.omnicanal.presentation.service.OperationService;
+import com.m2i.omnicanal.presentation.service.OperationService.ResumeOperation;
 import com.m2i.omnicanal.presentation.service.kafka.MessageProducer;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,22 +151,43 @@ public class OperationServiceImpl implements OperationService {
 
     @Override
     public void enregistreHistoriqueAppel(Api api, MethodeFonction methode, String codeReponse, String msg, Long duree) {
-        HistAppel historiqueAppel = new HistAppel();
-        if (api != null && methode != null) {
-            historiqueAppel.setCodeFse(api.getFournisseurService().getCodeFse());
-            historiqueAppel.setCodeReponse(codeReponse);
-            historiqueAppel.setMsg(msg);
-            historiqueAppel.setNomApi(api.getNomApi());
-            historiqueAppel.setDuree(duree);
-            if (methode.getTypeMethode() != null) {
-                historiqueAppel.setNomFonction(methode.getTypeMethode().name());
-            }
-            historiqueAppel.setDateRequest(ZonedDateTime.now());
-            log.info("BEGIN CODE : " + historiqueAppel.getCodeFse() + ";" + "CODE REPONSE: " + historiqueAppel.getCodeReponse() + ";" + "API : " + historiqueAppel.getNomApi() + ";" + "DUREE : " + historiqueAppel.getDuree() + ";" + "NOMFONCTION : " + historiqueAppel.getNomFonction() + ";" + historiqueAppel.getDateRequest() + " END");
-            historiqueAppelRepository.save(historiqueAppel);
-        }
+    }
 
-        //
+    @Override
+    @Transactional(readOnly = true)
+    public ResumeOperation lireCloture(Long id) {
+        List<Object[]> lignes = operationRepository.lireCloture(id);
+        if (lignes.isEmpty()) {
+            return null;
+        }
+        Object[] ligne = lignes.get(0);
+        return new ResumeOperation(ligne[0] == null ? null : String.valueOf(ligne[0]), dateDe(ligne[1]),
+                ligne[2] == null ? null : String.valueOf(ligne[2]));
+    }
+
+    @Override
+    public void cloturer(Long id, String reponse, String codeMsg, String externalInfos) {
+        operationRepository.cloturer(couper(reponse, 255), couper(codeMsg, 255), externalInfos, id);
+    }
+
+    private static ZonedDateTime dateDe(Object valeur) {
+        if (valeur instanceof ZonedDateTime date) {
+            return date;
+        }
+        if (valeur instanceof OffsetDateTime date) {
+            return date.toZonedDateTime();
+        }
+        if (valeur instanceof java.sql.Timestamp date) {
+            return date.toInstant().atZone(ZoneId.systemDefault());
+        }
+        return null;
+    }
+
+    private static String couper(String valeur, int taille) {
+        if (valeur == null || valeur.length() <= taille) {
+            return valeur;
+        }
+        return valeur.substring(0, taille);
     }
 
     @Scheduled(cron = "0 0 1 * * ?")

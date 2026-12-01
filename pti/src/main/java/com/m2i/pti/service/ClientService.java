@@ -41,6 +41,7 @@ import com.m2i.pti.service.kafka.MessageProducer;
 public class ClientService {
 
     private final Logger log = LoggerFactory.getLogger(ClientService.class);
+    private final LectureRegles clientsParPersonne = new LectureRegles();
 
     @Value("${m2i.security.pti.images.windows}")
     private String imagesPathWindows;
@@ -1671,26 +1672,14 @@ public class ClientService {
     }
 
     public Client findByPersonneId(Long personneId) {
-        Personne personne = personneRepository.findByPersonneId(personneId);
-        Client client;
-        //      PersonneDTO persDto = personneRepository.findPersonneById(personneId);
-        /*
-        if (persDto != null) {
-            BeanUtils.copyProperties(persDto, personne);
-        }
-         */
-        if (personne != null) {
+        List<ClientDTO> trouves = clientsParPersonne.lireSiTrouve(LectureRegles.cle(personneId), () -> {
             ClientDTO clientDto = clientRepository.findClientPersonne(personneId);
-            if (clientDto != null) {
-
-                client = clientMapper.toEntity(clientDto);
-
-                return client;
-
-            }
-
+            return clientDto == null ? List.of() : List.of(clientDto);
+        });
+        if (trouves.isEmpty()) {
+            return null;
         }
-        return null;
+        return clientMapper.toEntity(trouves.get(0));
     }
 
     public List<ClientAllDTO> findByTypePer() {

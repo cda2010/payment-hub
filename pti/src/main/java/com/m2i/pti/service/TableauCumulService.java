@@ -32,6 +32,8 @@ public class TableauCumulService {
 
     private final UniteOrganisationService uniteOrganisationService;
 
+    private final LectureRegles lectures = new LectureRegles();
+
     public TableauCumulService(TableauCumulRepository tableauCumulRepository, TableauCumulMapper tableauCumulMapper, UniteOrganisationService uniteOrganisationService) {
         this.tableauCumulRepository = tableauCumulRepository;
         this.tableauCumulMapper = tableauCumulMapper;
@@ -66,6 +68,7 @@ public class TableauCumulService {
         TableauCumul tableauCumul = tableauCumulMapper.toEntity(tableauCumulDTO);
         tableauCumul.poidsNum(!poids.equals("") ? Integer.parseInt(poids) : 0);
         tableauCumul = tableauCumulRepository.save(tableauCumul);
+        lectures.vider();
         return tableauCumulMapper.toDto(tableauCumul);
     }
 
@@ -113,11 +116,12 @@ public class TableauCumulService {
     public List<TableauCumulDTO> findByCriteria(Long typeServiceId, Long canalId, Long clientBeneficiaireId, Long clientEmetteurId,
             Long uoEmetteurId, Long uoAcqId, TypeRegle typeRegle, Temps temps, Long profilId) {
         log.debug("Request to get all TableauFrais");
-        if (profilId != null) {
-            return tableauCumulMapper.toDto(tableauCumulRepository.findFraisByMultiParamsWithProfil(typeRegle, typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, temps, profilId));
-        } else {
+        return lectures.lire(LectureRegles.cle(typeRegle, typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, temps, profilId), () -> {
+            if (profilId != null) {
+                return tableauCumulMapper.toDto(tableauCumulRepository.findFraisByMultiParamsWithProfil(typeRegle, typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, temps, profilId));
+            }
             return tableauCumulMapper.toDto(tableauCumulRepository.findFraisByMultiParams(typeRegle, typeServiceId, canalId, clientBeneficiaireId, clientEmetteurId, uoEmetteurId, uoAcqId, temps));
-        }
+        });
     }
 
     /**
@@ -141,5 +145,6 @@ public class TableauCumulService {
     public void delete(Long id) {
         log.debug("Request to delete TableauCumul : {}", id);
         tableauCumulRepository.deleteById(id);
+        lectures.vider();
     }
 }

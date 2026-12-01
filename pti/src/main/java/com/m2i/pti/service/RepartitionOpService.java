@@ -3,6 +3,9 @@ package com.m2i.pti.service;
 import com.m2i.pti.domain.Operation;
 import com.m2i.pti.domain.RepartitionOp;
 import com.m2i.pti.domain.enumeration.Acteur;
+
+import java.util.EnumMap;
+import java.util.Map;
 import com.m2i.pti.repository.RepartitionOpRepository;
 import com.m2i.pti.service.dto.RepartitionOpDTO;
 import com.m2i.pti.service.mapper.RepartitionOpMapper;
@@ -54,9 +57,25 @@ public class RepartitionOpService {
      * @param operationId
      * @return
      */
+    private final ThreadLocal<Long> operationEnCours = new ThreadLocal<>();
+    private final ThreadLocal<Map<Acteur, BigDecimal>> montantsEnCours = new ThreadLocal<>();
+
     public BigDecimal getMontantByActeurAndOp(Acteur acteur, Long operationId) {
-        RepartitionOp repartitionOp = repartitionOpRepository.findByActeurAndOperationId(acteur, operationId);
-        return repartitionOp != null ? repartitionOp.getMontant() : null;
+        if (acteur == null || operationId == null) {
+            return null;
+        }
+        Map<Acteur, BigDecimal> montants = montantsEnCours.get();
+        if (montants == null || !operationId.equals(operationEnCours.get())) {
+            montants = new EnumMap<>(Acteur.class);
+            for (RepartitionOp ligne : repartitionOpRepository.findByOperationId(operationId)) {
+                if (ligne.getActeur() != null) {
+                    montants.putIfAbsent(ligne.getActeur(), ligne.getMontant());
+                }
+            }
+            operationEnCours.set(operationId);
+            montantsEnCours.set(montants);
+        }
+        return montants.get(acteur);
     }
 
     /**
@@ -72,6 +91,10 @@ public class RepartitionOpService {
                 .operation(op)
                 .date(ZonedDateTime.now());
         repartitionOpRepository.save(repartitionOp);
+        if (op != null && op.getId() != null && op.getId().equals(operationEnCours.get())) {
+            operationEnCours.remove();
+            montantsEnCours.remove();
+        }
     }
 
     /**

@@ -92,6 +92,18 @@ rapidframe:
 
 flowable:
   database-schema-update: true
+  # Base du parcours, séparée des paiements (spring.datasource).
+  datasource:
+    url: ${FLOWABLE_DATASOURCE_URL:jdbc:postgresql://localhost:5432/flowable}
+    username: ${FLOWABLE_DATASOURCE_USERNAME:gateway}
+    password: ${FLOWABLE_DATASOURCE_PASSWORD:gateway}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${FLOWABLE_POOL_MAX:32}
+      minimum-idle: ${FLOWABLE_POOL_MIN:4}
+      connection-timeout: 10000
+      max-lifetime: 1800000
+      pool-name: flowable-pool
   # true = jobs async / WAIT durables (prod). false = sync HTTP (local / debug).
   async-executor-activate: ${FLOWABLE_ASYNC_EXECUTOR:${GATEWAY_FLOWABLE_ASYNC:false}}
   check-process-definitions: false
@@ -195,6 +207,8 @@ gateway:
     apps: {}
   transfer:
     quote-ttl-minutes: 3
+    callback-token: ${OMNICANAL_TRANSFER_CALLBACK_TOKEN:dev-transfer-callback}
+    reconcile-delay-ms: ${GATEWAY_TRANSFER_RECONCILE_MS:20000}
   security:
     jwt:
       secret: ${JWT_SECRET:change-me-to-a-very-long-secret-key-at-least-256-bits}

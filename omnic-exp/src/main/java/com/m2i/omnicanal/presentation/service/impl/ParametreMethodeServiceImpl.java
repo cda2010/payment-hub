@@ -16,7 +16,6 @@ import org.apache.commons.collections4.map.PassiveExpiringMap;
  * Service Implementation for managing ParametreMethode.
  */
 @Service
-@Transactional
 public class ParametreMethodeServiceImpl implements ParametreMethodeService {
 
     private final Logger log = LoggerFactory.getLogger(ParametreMethodeServiceImpl.class);
@@ -35,6 +34,7 @@ public class ParametreMethodeServiceImpl implements ParametreMethodeService {
      * @return the persisted entity
      */
     @Override
+    @Transactional
     public ParametreMethod save(ParametreMethod parametreMethode) {
         log.debug("Request to save ParametreMethode : {}", parametreMethode);
         ParametreMethod result = parametreMethodeRepository.save(parametreMethode);
@@ -75,13 +75,13 @@ public class ParametreMethodeServiceImpl implements ParametreMethodeService {
      * @param id the id of the entity
      */
     @Override
+    @Transactional
     public void delete(Long id) {
         log.debug("Request to delete ParametreMethode : {}", id);
         parametreMethodeRepository.deleteById(id);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<ParametreMethod> findByMethode(Long idmethode) {
         log.debug("Request to get all ParametreMethodes by methode");
         List<ParametreMethod> result;

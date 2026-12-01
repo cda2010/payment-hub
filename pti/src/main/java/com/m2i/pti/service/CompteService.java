@@ -20,6 +20,7 @@ import com.m2i.pti.web.rest.errors.CustomParameterizedException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -731,7 +732,27 @@ public class CompteService {
             return null;
         }
     }
-    
+
+    @Transactional(readOnly = true)
+    public Compte findPourVirement(String valeurCompte, String codeFse) {
+        try {
+            return compteRepository.findPourVirement(valeurCompte, codeFse);
+        } catch (IncorrectResultSizeDataAccessException error) {
+            return null;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public CompteVirement findLegerPourVirement(String valeurCompte, String codeFse) {
+        List<Object[]> rows = compteRepository.findLegerPourVirement(valeurCompte, codeFse);
+        if (rows.size() != 1) {
+            return null;
+        }
+        Object[] row = rows.get(0);
+        return new CompteVirement(((Number) row[0]).longValue(), (String) row[1], (String) row[2], (String) row[3]);
+    }
+
+    public record CompteVirement(long id, String etiquette, String valeurCompte, String codeFse) {}
 
     @Transactional(readOnly = true)
     public Compte findCompteFse(String cmpte, String codeFse) {

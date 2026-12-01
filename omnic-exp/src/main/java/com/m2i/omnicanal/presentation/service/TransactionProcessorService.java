@@ -35,6 +35,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,6 +62,7 @@ public class TransactionProcessorService {
     private String port;
     private LigneOperationRepository ligneOperationRepository;
     private OperationRepository operationRepository;
+    private final JdbcTemplate jdbc;
     MessageProducer messageProducer;
     private final MiddlewareService middlewareService;
 @Autowired
@@ -68,7 +70,7 @@ private TransactionTemplate txTemplate;
     public TransactionProcessorService(MessageProducer messageProducer, @Value("${connexion.login}") String login,
             @Value("${connexion.password}") String password, @Value("${connexion.url}") String url,
             @Value("${connexion.clientId}") String clientId, @Value("${connexion.secretWord}") String secretWord, LigneOperationRepository ligneOperationRepository,
-            OperationRepository operationRepository, MiddlewareService middlewareService) {
+            OperationRepository operationRepository, MiddlewareService middlewareService, JdbcTemplate jdbc) {
         this.login = login;
         this.password = password;
         this.clientId = clientId;
@@ -76,6 +78,7 @@ private TransactionTemplate txTemplate;
         this.secretWord = secretWord;
         this.ligneOperationRepository = ligneOperationRepository;
         this.operationRepository = operationRepository;
+        this.jdbc = jdbc;
         this.messageProducer = messageProducer;
         this.middlewareService = middlewareService;
 
@@ -85,13 +88,13 @@ private TransactionTemplate txTemplate;
      * Traite une transaction de manière synchrone et efficace
      */
     public List<ResultMessage> processTransaction(TransactionDTO transDTO) {
-        log.info("Début du traitement de la transaction: {}", transDTO.getTrans().getId());
+        log.debug("Début du traitement de la transaction: {}", transDTO.getTrans().getId());
         List<ResultMessage> result = new ArrayList<>();
         try {
             // 1. Validation de la transaction
 
             result = processTransactionLogic(transDTO);
-            log.info("Transaction traitée avec succès: {}", transDTO.getTrans().getId());
+            log.debug("Transaction traitée avec succès: {}", transDTO.getTrans().getId());
 
         } catch (Exception e) {
             log.error("Erreur lors du traitement de la transaction: {}", transDTO.getTrans().getId(), e);
@@ -129,21 +132,17 @@ private TransactionTemplate txTemplate;
             .sorted(Comparator.comparingInt(LigneTransaction::getOrdre))
             .collect(Collectors.toList());
 
-    // -------------------------
-    // PHASE 1 : READ DB (court)
-    // -------------------------
-    final Map<Long, LigneOper> lgOperByLigneId = txTemplate.execute(status -> {
-       
-        Map<Long, LigneOper> map = new HashMap<Long, LigneOper>();
-        List<LigneOper> ops = ligneOperationRepository.findByOperationId(trnId);
-
-        for (LigneOper op : ops) {
-            if (op.getId() != null) {
-                map.put(op.getId(), op);
-            }
-        }
-        return map;
-    });
+    // Les trois colonnes utiles seulement : charger la ligne avec son opération
+    // joignait l'utilisateur et réécrivait toute l'opération à chaque flush.
+    final boolean memoire = trnId == null;
+    final Map<Long, LigneEtat> lgOperByLigneId = new HashMap<Long, LigneEtat>();
+    if (!memoire) {
+        jdbc.query("select id, codereponse, reponse, exec from ligne_operation where operation_id = ?",
+                rs -> {
+                    LigneEtat etat = new LigneEtat(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4));
+                    lgOperByLigneId.put(etat.id, etat);
+                }, trnId);
+    }
 
     // -------------------------
     // PHASE 2 : APPELS RESEAU (hors TX)
@@ -151,7 +150,7 @@ private TransactionTemplate txTemplate;
     boolean error = false;
     boolean allOkForRevers = true;
 
-    final List<LigneOper> toSave = new ArrayList<LigneOper>(sortedDataLigne.size());
+    final List<LigneEtat> toSave = new ArrayList<LigneEtat>(sortedDataLigne.size());
 
     for (LigneTransaction lg : sortedDataLigne) {
         if (error) break;
@@ -159,9 +158,9 @@ private TransactionTemplate txTemplate;
         final long startLine = System.currentTimeMillis();
 
         Long ligneId = ligneOperationId(lg.getIdligne());
-        LigneOper lgOper = ligneId == null ? null : lgOperByLigneId.get(ligneId);
-        if (lgOper == null) {
-            lgOper = ligneOperationRepository.findByIdLigneAndOperation(ligneId, trnId);
+        LigneEtat lgOper = memoire ? new LigneEtat(0L, null, null, 0) : (ligneId == null ? null : lgOperByLigneId.get(ligneId));
+        if (!memoire && lgOper == null && ligneId != null) {
+            lgOper = lireLigne(ligneId, trnId);
         }
 
         ResultMessage msgRet;
@@ -215,7 +214,7 @@ private TransactionTemplate txTemplate;
         toSave.add(lgOper);
 
         long durationMs = System.currentTimeMillis() - startLine;
-        log.info("Txn[{}] - Ligne {} traitée en {} ms (execute={}, code={})",
+        log.debug("Txn[{}] - Ligne {} traitée en {} ms (execute={}, code={})",
                 trnId, lg.getIdligne(), durationMs, lgOper.getExecute(), lgOper.getCodereponse());
     }
 
@@ -223,10 +222,14 @@ private TransactionTemplate txTemplate;
     // PHASE 3 : WRITE DB (court)
     // -------------------------
     final boolean finalAllOkForRevers = allOkForRevers;
+    if (memoire) {
+        return reponse;
+    }
     txTemplate.execute(status -> {
-        // Spring Data : préfère saveAll (selon version)
-        ligneOperationRepository.saveAll(toSave);
-        ligneOperationRepository.flush();
+        for (LigneEtat etat : toSave) {
+            jdbc.update("update ligne_operation set codereponse = ?, reponse = ?, exec = ? where id = ?",
+                    etat.codereponse, etat.reponse, etat.execute, etat.id);
+        }
 
         if (transDTO.getTrans().getTypeTransaction() != null
                 && TypeTransaction.REVERS.equals(transDTO.getTrans().getTypeTransaction())
@@ -258,7 +261,15 @@ private Long ligneOperationId(String idligne) {
     }
 }
 
-private void applyResultToLigneOper(LigneOper lgOper, ResultMessage msgRet) throws IOException {
+private LigneEtat lireLigne(long ligneId, long operationId) {
+    List<LigneEtat> lignes = jdbc.query(
+            "select id, codereponse, reponse, exec from ligne_operation where id = ? and operation_id = ?",
+            (rs, row) -> new LigneEtat(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4)),
+            ligneId, operationId);
+    return lignes.isEmpty() ? null : lignes.get(0);
+}
+
+private void applyResultToLigneOper(LigneEtat lgOper, ResultMessage msgRet) throws IOException {
     if (msgRet == null) {
         lgOper.setCodereponse("-1");
         lgOper.setReponse("ERREUR: msgRet null");
@@ -291,4 +302,41 @@ private void applyResultToLigneOper(LigneOper lgOper, ResultMessage msgRet) thro
     /**
      * Envoi vers Kafka (asynchrone)
      */
+    private static final class LigneEtat {
+        private final long id;
+        private String codereponse;
+        private String reponse;
+        private int execute;
+
+        private LigneEtat(long id, String codereponse, String reponse, int execute) {
+            this.id = id;
+            this.codereponse = codereponse;
+            this.reponse = reponse;
+            this.execute = execute;
+        }
+
+        private String getCodereponse() {
+            return codereponse;
+        }
+
+        private void setCodereponse(String codereponse) {
+            this.codereponse = codereponse;
+        }
+
+        private String getReponse() {
+            return reponse;
+        }
+
+        private void setReponse(String reponse) {
+            this.reponse = reponse;
+        }
+
+        private int getExecute() {
+            return execute;
+        }
+
+        private void setExecute(int execute) {
+            this.execute = execute;
+        }
+    }
 }
