@@ -11,13 +11,8 @@ import java.util.Locale;
  * <br>Exemple : {@code ACCOUNT_TRANSFER} + {@code SOURCE} + {@code WAVE}
  * → {@code account-transfer-source-wave}
  * <p>
- * Résolution runtime (voir {@link CatalogUiBindingResolver}) :
- * <ol>
- *   <li>Override explicite {@code bindings[].providerCode + formKey}</li>
- *   <li>Convention si formKey binding vide et casting connu</li>
- *   <li>{@code bindings[].formKey} partagé (même écran pour tous)</li>
- *   <li>formKey BPMN</li>
- * </ol>
+ * Le runtime ne compose plus cette clé. Il part du formKey du binding,
+ * puis cherche {@code formKey}-{@code suffixe_formulaire} si ce formulaire existe.
  */
 public final class CatalogFormKeyNomenclature {
 

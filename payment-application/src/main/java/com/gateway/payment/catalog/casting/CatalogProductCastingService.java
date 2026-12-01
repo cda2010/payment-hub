@@ -135,11 +135,10 @@ public class CatalogProductCastingService {
                                 "bindings[].billerScreen requis (LOOKUP|CONFIRM|AMOUNT|LIST) pour step "
                                         + b.step());
                     }
-                } else if (!StringUtils.hasText(b.formKey()) && !StringUtils.hasText(b.actorRole())) {
+                } else if (!StringUtils.hasText(b.formKey())) {
                     throw new BusinessException(
                             "CATALOG_BINDING_FORM_KEY",
-                            "UI step " + b.step()
-                                    + " : formKey partagé OU actorRole (nomenclature product-role-provider)");
+                            "UI step " + b.step() + " : formKey requis");
                 }
             }
             if (b.kind() == CatalogBindingKind.INVOKE && !StringUtils.hasText(b.operation())) {

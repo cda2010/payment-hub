@@ -1548,8 +1548,8 @@ function normalizeSearch(value: string | null | undefined): string {
           <div>
             <h4>Bindings (écrans & invokes)</h4>
             <p class="hint">
-              UI partagée → formKey Form.io · UI par provider → formKey vide
-              (nomenclature <code>product-role-provider</code>) ·
+              Un formKey pour l'étape. Si le fournisseur a un suffixe et que
+              <code>formKey-suffixe</code> existe, cet écran est pris.
               Facture → écran <strong>BillerProduct</strong> (LOOKUP / CONFIRM / AMOUNT).
             </p>
           </div>
@@ -1628,12 +1628,12 @@ function normalizeSearch(value: string | null | undefined): string {
                 </div>
                 @if ((b.formSource || 'FORM_KEY') === 'FORM_KEY') {
                   <div class="field span-grow">
-                    <label>formKey Form.io (optionnel si multi-provider)</label>
+                    <label>formKey Form.io</label>
                     <div class="formkey-row">
                       <input pInputText [ngModel]="b.formKey || ''" [ngModelOptions]="{standalone: true}"
                              (ngModelChange)="patchBinding(i, { formKey: $event })"
                              class="w-full mono"
-                             placeholder="vide = nomenclature product-role-provider" />
+                             placeholder="account-transfer-source" />
                       @if ((b.formKey || '').trim()) {
                         <a pButton
                            class="p-button-outlined p-button-sm"
@@ -1645,12 +1645,9 @@ function normalizeSearch(value: string | null | undefined): string {
                       }
                     </div>
                     <p class="hint biller-hint nomenclature-hint">
-                      <strong>Écran partagé</strong> : renseignez un formKey (ex. <code>account-transfer-source</code>).<br />
-                      <strong>UI par provider</strong> : laissez vide →
-                      <code>{{ conventionPreview(b) }}</code>
-                      @if (conventionExamples(b).length) {
-                        <span> — ex. {{ conventionExamples(b).join(', ') }}</span>
-                      }
+                      Formulaire commun à l'étape. Le suffixe du fournisseur choisit
+                      <code>{{ (b.formKey || 'formKey').trim() }}-coris-money</code>
+                      seulement si ce formulaire existe.
                     </p>
                   </div>
                 } @else {
@@ -4328,10 +4325,8 @@ export class CatalogDeServiceAdminComponent implements OnInit {
           });
         } else {
           const formKey = (b.formKey || '').trim();
-          if (!formKey && !actorRole && formSource !== 'RECAP') {
-            throw new Error(
-              `UI step ${step} : formKey partagé OU actorRole (nomenclature product-role-provider)`
-            );
+          if (!formKey && formSource !== 'RECAP') {
+            throw new Error(`UI step ${step} : formKey requis`);
           }
           out.push({
             step,

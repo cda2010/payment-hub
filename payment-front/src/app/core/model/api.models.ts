@@ -91,6 +91,7 @@ export interface Provider {
   serviceTypes: ServiceTypeCode[];
   codeFse?: string | null;
   codeExterne?: string | null;
+  formSlug?: string | null;
   groupCode?: string | null;
   countryCode?: string | null;
   participantKind?: FseParticipantKind | null;
@@ -123,6 +124,7 @@ export interface ProviderRequest {
   serviceTypes?: ServiceTypeCode[];
   codeFse?: string | null;
   codeExterne?: string | null;
+  formSlug?: string | null;
   groupCode?: string | null;
   countryCode?: string | null;
   participantKind?: FseParticipantKind | null;

@@ -23,6 +23,7 @@ public record ProviderResponse(
         List<ServiceTypeCode> serviceTypes,
         String codeFse,
         String codeExterne,
+        String formSlug,
         String groupCode,
         String countryCode,
         FseParticipantKind participantKind,

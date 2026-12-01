@@ -13,5 +13,6 @@
     <include file="classpath:config/liquibase/changelog/20181113162552_added_entity_constraints_LigneOperation.xml" relativeToChangelogFile="false"/>
     <include file="classpath:config/liquibase/changelog/20261105170000_fournisseur_type_mode.xml" relativeToChangelogFile="false"/>
     <include file="classpath:config/liquibase/changelog/20261105190000_ordre_partenaire.xml" relativeToChangelogFile="false"/>
+    <include file="classpath:config/liquibase/changelog/20261201120000_fournisseur_form_slug.xml" relativeToChangelogFile="false"/>
     <!-- jhipster-needle-liquibase-add-constraints-changelog - JHipster will add liquibase constraints changelogs here -->
 </databaseChangeLog>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+
+    <changeSet id="20261201120000-1" author="payment">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <columnExists tableName="fournisseur_service" columnName="suffixe_formulaire"/>
+            </not>
+        </preConditions>
+        <addColumn tableName="fournisseur_service">
+            <column name="suffixe_formulaire" type="varchar(60)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="20261201120000-2" author="payment">
+        <sql>
+            UPDATE fournisseur_service
+            SET suffixe_formulaire = 'coris-money'
+            WHERE upper(nom) LIKE 'CORIS MONEY%';
+
+            UPDATE fournisseur_service
+            SET suffixe_formulaire = 'coris-bank'
+            WHERE upper(nom) LIKE 'CORIS BANQUE%'
+               OR upper(nom) LIKE 'CORIS BANK%';
+
+            UPDATE fournisseur_service
+            SET suffixe_formulaire = 'orange-money'
+            WHERE code_fse = '0001';
+
+            UPDATE fournisseur_service
+            SET suffixe_formulaire = 'wave'
+            WHERE code_fse = '0095';
+
+            UPDATE fournisseur_service
+            SET suffixe_formulaire = 'ria'
+            WHERE code_fse = '0042';
+        </sql>
+    </changeSet>
+</databaseChangeLog>

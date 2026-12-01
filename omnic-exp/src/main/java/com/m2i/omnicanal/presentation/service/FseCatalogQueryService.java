@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,7 +30,7 @@ public class FseCatalogQueryService {
     public Map<String, Object> catalog(String codeFse) {
         List<Map<String, Object>> fournisseurs = jdbc.queryForList("""
                 SELECT f.id, f.code_fse, f.nom, f.groupe, f.code_externe, f.statut, p.nom_pays,
-                       f.type_moyen, f.mode_execution
+                       f.type_moyen, f.mode_execution, f.suffixe_formulaire
                 FROM fournisseur_service f
                 LEFT JOIN pays p ON p.id = f.pays_id
                 WHERE f.code_fse = ?
@@ -48,6 +49,7 @@ public class FseCatalogQueryService {
         body.put("pays", fse.get("nom_pays"));
         body.put("typeMoyen", fse.get("type_moyen"));
         body.put("modeExecution", fse.get("mode_execution"));
+        body.put("formSlug", fse.get("suffixe_formulaire"));
         body.put("apis", apis(codeFse));
         body.put("interfaces", interfaces(codeFse));
         return body;
@@ -57,7 +59,7 @@ public class FseCatalogQueryService {
     public List<Map<String, Object>> fournisseurs() {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT f.code_fse, f.nom, f.groupe, f.code_externe, f.statut, p.nom_pays,
-                       f.type_moyen, f.mode_execution
+                       f.type_moyen, f.mode_execution, f.suffixe_formulaire
                 FROM fournisseur_service f
                 LEFT JOIN pays p ON p.id = f.pays_id
                 ORDER BY f.code_fse
@@ -73,6 +75,7 @@ public class FseCatalogQueryService {
             item.put("pays", row.get("nom_pays"));
             item.put("typeMoyen", row.get("type_moyen"));
             item.put("modeExecution", row.get("mode_execution"));
+            item.put("formSlug", row.get("suffixe_formulaire"));
             out.add(item);
         }
         return out;
@@ -87,7 +90,7 @@ public class FseCatalogQueryService {
         String current = codeFse == null ? "" : codeFse.trim();
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT f.id, f.code_fse, f.nom, f.groupe, f.code_externe, f.statut, f.pays_id,
-                       f.type_moyen, f.mode_execution
+                       f.type_moyen, f.mode_execution, f.suffixe_formulaire
                 FROM fournisseur_service f
                 WHERE f.code_fse = ?
                 """, current);
@@ -104,6 +107,7 @@ public class FseCatalogQueryService {
         }
         String typeMoyen = optional(patch, "typeMoyen", string(row.get("type_moyen")), 30, "Le type de moyen");
         String modeExecution = optional(patch, "modeExecution", string(row.get("mode_execution")), 30, "Le mode d'exécution");
+        String formSlug = formSlug(optional(patch, "formSlug", string(row.get("suffixe_formulaire")), 60, "Le suffixe de formulaire"));
         String newCode = required(patch.get("codeFse"), current, 255, "Le code FSE");
         if (!newCode.equals(current)) {
             Integer taken = jdbc.queryForObject(
@@ -122,16 +126,17 @@ public class FseCatalogQueryService {
         jdbc.update("""
                 UPDATE fournisseur_service
                 SET nom = ?, groupe = ?, code_externe = ?, statut = ?,
-                    type_moyen = ?, mode_execution = ?, pays_id = ?, code_fse = ?
+                    type_moyen = ?, mode_execution = ?, pays_id = ?, code_fse = ?,
+                    suffixe_formulaire = ?
                 WHERE code_fse = ?
-                """, nom, groupe, codeExterne, statut, typeMoyen, modeExecution, paysId, newCode, current);
+                """, nom, groupe, codeExterne, statut, typeMoyen, modeExecution, paysId, newCode, formSlug, current);
         return fournisseur(newCode);
     }
 
     private Map<String, Object> fournisseur(String codeFse) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT f.code_fse, f.nom, f.groupe, f.code_externe, f.statut, p.nom_pays,
-                       f.type_moyen, f.mode_execution
+                       f.type_moyen, f.mode_execution, f.suffixe_formulaire
                 FROM fournisseur_service f
                 LEFT JOIN pays p ON p.id = f.pays_id
                 WHERE f.code_fse = ?
@@ -149,6 +154,7 @@ public class FseCatalogQueryService {
         item.put("pays", row.get("nom_pays"));
         item.put("typeMoyen", row.get("type_moyen"));
         item.put("modeExecution", row.get("mode_execution"));
+        item.put("formSlug", row.get("suffixe_formulaire"));
         return item;
     }
 
@@ -197,6 +203,19 @@ public class FseCatalogQueryService {
             throw badRequest(label + " dépasse " + max + " caractères.");
         }
         return value;
+    }
+
+    /** {@code Coris Money} ou {@code CORIS_MONEY} → {@code coris-money}. Vide → null. */
+    private static String formSlug(String value) {
+        if (value == null) {
+            return null;
+        }
+        String slug = value.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s_]+", "-")
+                .replaceAll("[^a-z0-9-]", "")
+                .replaceAll("-{2,}", "-")
+                .replaceAll("^-|-$", "");
+        return slug.isEmpty() ? null : slug;
     }
 
     private static String string(Object raw) {

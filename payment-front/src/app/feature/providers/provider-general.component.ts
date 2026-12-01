@@ -91,6 +91,10 @@ import { methodTypeLabel } from '../checkout/checkout.utils';
             <input pInputText formControlName="codeExterne" class="w-full" />
           </div>
           <div class="gw-field">
+            <label>Suffixe de formulaire</label>
+            <input pInputText formControlName="formSlug" class="w-full" placeholder="ex. coris-money" />
+          </div>
+          <div class="gw-field">
             <label>Groupe</label>
             <input pInputText formControlName="groupCode" class="w-full" placeholder="ex. CORIS" />
           </div>
@@ -180,6 +184,7 @@ export class ProviderGeneralComponent implements OnInit {
     serviceTypes: [[] as ServiceTypeCode[]],
     codeFse: [''],
     codeExterne: [''],
+    formSlug: [''],
     groupCode: [''],
     countryCode: [''],
     participantKind: [null as FseParticipantKind | null],
@@ -218,6 +223,7 @@ export class ProviderGeneralComponent implements OnInit {
           serviceTypes: p.serviceTypes ?? [],
           codeFse: p.codeFse ?? '',
           codeExterne: p.codeExterne ?? '',
+          formSlug: p.formSlug ?? '',
           groupCode: p.groupCode ?? '',
           countryCode: p.countryCode ?? '',
           participantKind: p.participantKind ?? null,
@@ -263,6 +269,7 @@ export class ProviderGeneralComponent implements OnInit {
         serviceTypes: v.serviceTypes,
         codeFse: v.codeFse || null,
         codeExterne: v.codeExterne || null,
+        formSlug: v.formSlug.trim(),
         groupCode: v.groupCode || null,
         countryCode: v.countryCode || null,
         participantKind: v.participantKind,

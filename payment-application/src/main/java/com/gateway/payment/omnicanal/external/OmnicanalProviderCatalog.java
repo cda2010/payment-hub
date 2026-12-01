@@ -103,6 +103,7 @@ public class OmnicanalProviderCatalog {
         body.put("codeFse", renamedCode(codeFse, request));
         body.put("groupe", request.groupCode());
         body.put("codeExterne", request.codeExterne());
+        body.put("formSlug", request.formSlug() == null ? "" : request.formSlug());
         body.put("statut", request.fseStatut() == null ? null : request.fseStatut().name());
         body.put("typeMoyen", request.paymentMethodType() == null ? null : request.paymentMethodType().name());
         body.put("modeExecution", request.modeExecution() == null ? null : request.modeExecution().name());
@@ -148,6 +149,7 @@ public class OmnicanalProviderCatalog {
                 local.serviceTypes(),
                 text(fse.get("codeFse")),
                 firstText(fse.get("codeExterne"), local.codeExterne()),
+                firstText(fse.get("formSlug"), local.formSlug()),
                 firstText(fse.get("groupe"), local.groupCode()),
                 firstText(fse.get("pays"), local.countryCode()),
                 local.participantKind(),
@@ -373,6 +375,7 @@ public class OmnicanalProviderCatalog {
                 List.of(),
                 codeFse,
                 text(row.get("codeExterne")),
+                text(row.get("formSlug")),
                 text(row.get("groupe")),
                 text(row.get("pays")),
                 null,

@@ -22,6 +22,10 @@ public class FournisseurFSE extends FournisseurService  {
     @Column(name = "mode_execution", length = 30)
     private String modeExecution;
 
+    /** Suffixe stable des formulaires, ex. {@code coris-money}. Distinct du code FSE. */
+    @Column(name = "suffixe_formulaire", length = 60)
+    private String suffixeFormulaire;
+
     public String getTypeMoyen() {
         return typeMoyen;
     }
@@ -36,5 +40,13 @@ public class FournisseurFSE extends FournisseurService  {
 
     public void setModeExecution(String modeExecution) {
         this.modeExecution = modeExecution;
+    }
+
+    public String getSuffixeFormulaire() {
+        return suffixeFormulaire;
+    }
+
+    public void setSuffixeFormulaire(String suffixeFormulaire) {
+        this.suffixeFormulaire = suffixeFormulaire;
     }
 }

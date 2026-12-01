@@ -24,6 +24,8 @@ public record ProviderRequest(
         List<ServiceTypeCode> serviceTypes,
         @Size(max = 20) String codeFse,
         @Size(max = 50) String codeExterne,
+        /** Suffixe des formulaires du fournisseur, ex. {@code coris-money}. */
+        @Size(max = 60) String formSlug,
         @Size(max = 50) String groupCode,
         /** Nom de pays omnicanal (ex. Burkina Faso) ou code court pour une fiche locale. */
         @Size(max = 30) String countryCode,

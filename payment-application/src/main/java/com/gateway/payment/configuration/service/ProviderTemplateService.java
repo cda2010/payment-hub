@@ -229,6 +229,7 @@ public class ProviderTemplateService {
                 types,
                 provider.getCodeFse(),
                 provider.getCodeExterne(),
+                null,
                 provider.getGroupCode(),
                 provider.getCountryCode(),
                 provider.getParticipantKind(),

@@ -4,6 +4,7 @@ import com.gateway.payment.billing.api.dto.ProductFieldDto;
 import com.gateway.payment.billing.domain.BillerProduct;
 import com.gateway.payment.billing.service.BillerService;
 import com.gateway.payment.billing.service.ProductUiSchemaService;
+import com.gateway.payment.bpm.CheckoutFormCatalog;
 import com.gateway.payment.catalog.document.CatalogDocumentUploadSchemaBuilder;
 import com.gateway.payment.catalog.i18n.CatalogConfigurationLocalizer;
 import com.gateway.payment.catalog.recap.CatalogRecapSchemaBuilder;
@@ -31,6 +32,8 @@ public class CatalogUiBindingResolver {
     private final CatalogRecapSchemaBuilder recapSchemaBuilder;
     private final CatalogDocumentUploadSchemaBuilder documentSchemaBuilder;
     private final CatalogConfigurationLocalizer configurationLocalizer;
+    private final CheckoutFormCatalog forms;
+    private final ProviderFormSlugLookup formSlugs;
 
     public CatalogUiBindingResolver(
             CatalogProductCastingService castingService,
@@ -38,7 +41,9 @@ public class CatalogUiBindingResolver {
             ProductUiSchemaService uiSchemaService,
             CatalogRecapSchemaBuilder recapSchemaBuilder,
             CatalogDocumentUploadSchemaBuilder documentSchemaBuilder,
-            CatalogConfigurationLocalizer configurationLocalizer
+            CatalogConfigurationLocalizer configurationLocalizer,
+            CheckoutFormCatalog forms,
+            ProviderFormSlugLookup formSlugs
     ) {
         this.castingService = castingService;
         this.billerService = billerService;
@@ -46,6 +51,8 @@ public class CatalogUiBindingResolver {
         this.recapSchemaBuilder = recapSchemaBuilder;
         this.documentSchemaBuilder = documentSchemaBuilder;
         this.configurationLocalizer = configurationLocalizer;
+        this.forms = forms;
+        this.formSlugs = formSlugs;
     }
 
     @SuppressWarnings("unchecked")
@@ -85,7 +92,7 @@ public class CatalogUiBindingResolver {
             return resolveRecapUi(context, binding.actorRole());
         }
 
-        ResolvedUi formKeyUi = resolveFormKeyUi(context, binding, assignedForLookup, bpmnFormKey);
+        ResolvedUi formKeyUi = resolveFormKeyUi(binding, assignedForLookup, bpmnFormKey);
         if ("selectBill".equals(activityId) || "provider-bill-select".equals(formKeyUi.formKey())) {
             return enrichSelectBillForm(context, formKeyUi);
         }
@@ -204,21 +211,20 @@ public class CatalogUiBindingResolver {
     /**
      * FORM_KEY :
      * <ol>
-     *   <li>Override explicite (binding.providerCode + formKey)</li>
-     *   <li>Convention {@code product-role-provider} si formKey binding vide</li>
+     *   <li>formKey du binding qui vise déjà ce provider</li>
+     *   <li>{@code formKey-suffixe} si le fournisseur a un suffixe et que le formulaire existe</li>
      *   <li>formKey partagé du binding</li>
      *   <li>formKey BPMN</li>
      * </ol>
+     * Un formKey générique ({@code account-transfer-source}) se spécialise tout seul.
+     * La convention {@code product-role-provider} n'est plus utilisée.
      */
     private ResolvedUi resolveFormKeyUi(
-            Map<String, Object> context,
             CatalogBindingDefinition binding,
             String assignedProvider,
             String bpmnFormKey
     ) {
-        boolean explicitProviderOverride = StringUtils.hasText(binding.providerCode())
-                && StringUtils.hasText(binding.formKey());
-        if (explicitProviderOverride) {
+        if (StringUtils.hasText(binding.providerCode()) && StringUtils.hasText(binding.formKey())) {
             return ResolvedUi.formKey(
                     binding.formKey(),
                     binding.actorRole(),
@@ -227,23 +233,16 @@ public class CatalogUiBindingResolver {
             );
         }
 
-        String productCode = string(context, "catalogServiceCode");
-        boolean formKeyBlank = !StringUtils.hasText(binding.formKey());
-        if (formKeyBlank && StringUtils.hasText(binding.actorRole()) && StringUtils.hasText(assignedProvider)) {
-            String conventional = CatalogFormKeyNomenclature.conventionalFormKey(
-                    productCode, binding.actorRole(), assignedProvider);
-            if (StringUtils.hasText(conventional)) {
+        if (StringUtils.hasText(binding.formKey())) {
+            String specialized = specializedFormKey(binding.formKey(), assignedProvider);
+            if (specialized != null) {
                 return ResolvedUi.formKey(
-                        conventional,
+                        specialized,
                         binding.actorRole(),
                         CatalogFormSource.FORM_KEY,
-                        FormKeyResolution.CONVENTION
+                        FormKeyResolution.PROVIDER_SLUG
                 );
             }
-        }
-
-        // formKey renseigné = écran partagé pour tous les providers du rôle
-        if (StringUtils.hasText(binding.formKey())) {
             return ResolvedUi.formKey(
                     binding.formKey(),
                     binding.actorRole(),
@@ -252,26 +251,28 @@ public class CatalogUiBindingResolver {
             );
         }
 
-        // formKey vide mais convention incomplète → dernier recours BPMN
-        if (StringUtils.hasText(binding.actorRole()) && StringUtils.hasText(assignedProvider)) {
-            String conventional = CatalogFormKeyNomenclature.conventionalFormKey(
-                    productCode, binding.actorRole(), assignedProvider);
-            if (StringUtils.hasText(conventional)) {
-                return ResolvedUi.formKey(
-                        conventional,
-                        binding.actorRole(),
-                        CatalogFormSource.FORM_KEY,
-                        FormKeyResolution.CONVENTION
-                );
-            }
-        }
-
         return ResolvedUi.formKey(
                 bpmnFormKey,
                 binding.actorRole(),
                 CatalogFormSource.FORM_KEY,
                 FormKeyResolution.BPMN
         );
+    }
+
+    /**
+     * {@code account-transfer-source} + suffixe {@code coris-money}
+     * → {@code account-transfer-source-coris-money} s'il existe, sinon rien.
+     */
+    private String specializedFormKey(String genericFormKey, String providerCode) {
+        if (forms == null || formSlugs == null || !StringUtils.hasText(providerCode)) {
+            return null;
+        }
+        String slug = formSlugs.slugFor(providerCode).orElse(null);
+        if (!StringUtils.hasText(slug)) {
+            return null;
+        }
+        String candidate = genericFormKey.trim() + "-" + slug;
+        return forms.open(candidate).isPresent() ? candidate : null;
     }
 
     public Optional<CatalogBindingDefinition> findInvokeBinding(
@@ -441,6 +442,8 @@ public class CatalogUiBindingResolver {
         EXPLICIT_PROVIDER,
         /** {product}-{role}-{provider} */
         CONVENTION,
+        /** formKey générique + suffixe du fournisseur, formulaire présent */
+        PROVIDER_SLUG,
         /** formKey unique pour tous les providers du rôle */
         SHARED_BINDING,
         BPMN
